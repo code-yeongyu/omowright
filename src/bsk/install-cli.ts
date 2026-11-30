@@ -7,7 +7,7 @@ import { windowsSystemTool } from "../owner-only.ts";
 // The bsk release this library is tested against. The installer comes from that release's tag and the
 // daemon's own update check is pointed at the same release (see daemonEnv), so the CLI a user runs
 // changes only when this constant does.
-export const BSK_CLI_VERSION = "0.5.0";
+export const BSK_CLI_VERSION = "0.6.0";
 const RELEASE_TAG = `cli-v${BSK_CLI_VERSION}`;
 const INSTALL_SH = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.sh`;
 const INSTALL_PS1 = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.ps1`;
