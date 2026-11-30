@@ -10,8 +10,26 @@ call through its `repl` tool. The help probe has its own 5 s budget, apart from
 the start timeout; if `aside repl --help` does not answer in time, omowright
 uses `aside mcp` when `aside mcp --help` lists a `repl` tool, else the piped
 `aside repl`. Only `aside repl`, `aside mcp`'s `repl` tool, the two `--help` probes,
-`aside --version` and `aside account status` are run, never a prompt or
-`aside exec`, which would hand the task to Aside's own model.
+`aside --version`, `aside account status`, `aside guide` and `aside update --yes`
+are run, never a prompt or `aside exec`, which would hand the task to Aside's own model.
+
+## The CLI is updated before every connect
+
+`connectAside()` keeps the Aside CLI on its newest release before it starts a
+session. `aside guide` (15 s budget) runs the CLI's own update check; when it
+announces a newer release, `aside update --yes` installs it (120 s budget) and
+`aside --version` must then report that release. `session.cliUpdate` says what
+happened: `{ checked, current, latest, updatedFrom, note }`.
+
+- An update that fails, times out or installs nothing rejects with
+  `AsideReplError` `aside_update_failed`; its message names both versions and
+  the manual step (`aside update` in a terminal). `connectBrowser()` records it
+  as the aside attempt's reason and moves on, so tell the user why Aside was
+  not used.
+- A CLI whose `guide` fails or hangs still connects; `cliUpdate.note` (and the
+  attempt's `verified` text) says the version could not be checked. Relay it.
+- `connectAside({ updateCli: false })` skips the gate for a deliberately pinned
+  CLI; `updateCheckTimeoutMs` and `updateTimeoutMs` change the budgets.
 
 ## Core loop
 
@@ -28,12 +46,35 @@ await aside.close(); // ALWAYS, in finally
 
 `run(code)` executes Playwright-style JavaScript in Aside's REPL scope (`page`,
 `tabs`, `openTab`, `closeTab`, `snapshot`, `listBrowserTabs`,
-`attachBrowserTab`) and resolves with the JSON value the code returns; return
+`attachBrowserTab`, `attachActiveBrowserTab`, `annotatedScreenshot`) and resolves with the JSON value the code returns; return
 plain data, never a handle. `runWithLogs(code)` also returns console output.
 Refs from `snapshot()` are Aside refs: use them only with `page.locator(ref)`
 inside `run()`. There is no raw CDP (`page.context()` is undefined), so the
 omowright Page API, `compactSnapshot` and CUA do not apply; when the task needs
 them, use the next engine.
+
+## Working in the REPL
+
+- **Use the tab the user already has before opening one.** A session starts
+  neutral; `page` is not the user's tab. When the task names the current page
+  or a site that may be open, list first and attach:
+
+  ```js
+  const tabs = await aside.run("return (await listBrowserTabs()).map(({ targetId, active, title, url }) => ({ targetId, active, title, url }));");
+  await aside.run("await attachActiveBrowserTab();"); // or attachBrowserTab(targetId)
+  ```
+
+  `aside.open(url)` (`openTab`) only when no matching tab exists or the user asks for a new one.
+- **`snapshot()` returns `{ tree, diff }` together.** Print `tree` once, then
+  after each action print `diff` only. Every snapshot reissues refs.
+- **Read escalation:** `snapshot({ interactive: true })`, then `snapshot()`,
+  then one more snapshot only if the page is still changing, then
+  `annotatedScreenshot(page)` (boxes labelled with refs) or `page.screenshot()`.
+- **Downloads:** for a trusted same-origin link, `fetch(url)` inside `run()`
+  carries the user's cookies; write the body under `./artifacts/`. For buttons,
+  blob URLs or POST-backed downloads, start `page.waitForEvent('download')`
+  before the click and read `download.path()` in the same call. `fs` cannot
+  browse the real `~/Downloads`.
 
 ## Setup and failures
 
@@ -47,4 +88,5 @@ user's behalf without saying why.
 
 `repl_error` is the page code's own exception and the session stays usable.
 `repl_timeout` closes the session: connect again. `repl_start_timeout` and
-`repl_unsupported_cli` name the CLI version; relay them with `aside --update`.
+`repl_unsupported_cli` name the CLI version; relay them with `aside update`.
+`aside_update_failed` is the update gate above.
