@@ -9,6 +9,8 @@ import { spawn as spawnChild } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { findSnapshotLines, validateSnapshotOptions } from "../snapshot-diff.ts";
 import { asideCliVersion, replTransportFor } from "./cli-contract.ts";
+import { ensureLatestAsideCli, uncheckedCliUpdate } from "./cli-update.ts";
+import type { AsideCliUpdate } from "./cli-update.ts";
 import { AsideReplError } from "./errors.ts";
 import { LineTransport } from "./line-transport.ts";
 import { McpTransport } from "./mcp-transport.ts";
@@ -35,6 +37,9 @@ const DEFAULT_START_TIMEOUT_MS = 15_000;
 const DEFAULT_CALL_TIMEOUT_MS = 125_000;
 // Budget for each short CLI probe (`--version`, `repl --help`, `mcp --help`), apart from startTimeoutMs.
 const CLI_PROBE_TIMEOUT_MS = 5_000;
+// `aside guide` runs the CLI's online update check; `aside update` downloads a release.
+const DEFAULT_UPDATE_CHECK_TIMEOUT_MS = 15_000;
+const DEFAULT_UPDATE_TIMEOUT_MS = 120_000;
 
 export class AsideSession {
   #transport: LineTransport | McpTransport;
@@ -43,6 +48,8 @@ export class AsideSession {
   declare engine: "aside";
   declare account: string | null;
   declare sessionDir: string | null;
+  /** What connectAside() did to keep the Aside CLI on its newest release before this session. */
+  cliUpdate: AsideCliUpdate = uncheckedCliUpdate(null, "the session was not started by connectAside()");
 
   // protocol "line" drives a piped `aside repl` child, "mcp" an `aside mcp` child.
   constructor(
@@ -144,6 +151,9 @@ export async function connectAside({
   host,
   asideCommand,
   autoSetup = true,
+  updateCli = true,
+  updateCheckTimeoutMs = DEFAULT_UPDATE_CHECK_TIMEOUT_MS,
+  updateTimeoutMs = DEFAULT_UPDATE_TIMEOUT_MS,
   env = process.env,
   home,
   startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
@@ -166,6 +176,17 @@ export async function connectAside({
   }
   const cliCommand: readonly [string, ...string[]] = [bin, ...lead];
   const cli = { spawn, command: cliCommand, env };
+  const cliUpdate = updateCli
+    ? await ensureLatestAsideCli({
+        ...cli,
+        checkTimeoutMs: updateCheckTimeoutMs,
+        updateTimeoutMs,
+        versionTimeoutMs: CLI_PROBE_TIMEOUT_MS,
+      })
+    : uncheckedCliUpdate(
+        await asideCliVersion({ ...cli, timeoutMs: CLI_PROBE_TIMEOUT_MS }),
+        "the caller passed updateCli: false",
+      );
   const protocol = await replTransportFor({ ...cli, timeoutMs: CLI_PROBE_TIMEOUT_MS });
   const subcommand = protocol === "mcp" ? "mcp" : "repl";
   const args = [...lead, subcommand];
@@ -190,6 +211,7 @@ export async function connectAside({
     throw new AsideReplError("repl_start_failed", `aside ${subcommand} started without stdin and stdout pipes`);
   }
   const session = new AsideSession(child, { callTimeoutMs, protocol, account: account ?? null });
+  session.cliUpdate = cliUpdate;
   try {
     return await session.ready(startTimeoutMs);
   } catch (error) {

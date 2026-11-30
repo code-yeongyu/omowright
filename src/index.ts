@@ -82,6 +82,7 @@ export { BskSession } from "./bsk/session.ts";
 export { connectBrowserSkill, listBrowsers } from "./bsk/connect.ts";
 export { bskSnapshot, buildSnapshotExpression } from "./bsk/snapshot.ts";
 export { AsideReplError, AsideSession, connectAside, findAsideBinary } from "./aside/session.ts";
+export type { AsideCliUpdate } from "./aside/cli-update.ts";
 export { EgoCdpClient, EgoCdpError, connectEgo } from "./ego/client.ts";
 export { asideDoctor, asideOnboard, installAsideCli } from "./aside/onboard.ts";
 export {

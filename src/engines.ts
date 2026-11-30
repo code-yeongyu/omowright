@@ -85,8 +85,9 @@ async function targetCount(handle: { listTargets(): Promise<unknown[]>; close():
 }
 
 const ENGINES: { [E in EngineName]: (options: EngineOptions[E]) => Promise<EngineResult<EngineHandles[E]>> } = {
-  // connectAside runs Aside's setup (installation detection, CLI install when the app is present);
-  // a step only the user can take comes back as the skip reason.
+  // connectAside runs Aside's setup (installation detection, CLI install when the app is present)
+  // and updates an outdated CLI; a step only the user can take comes back as the skip reason, a
+  // failed update (aside_update_failed) as the attempt's reason.
   aside: async (options) => {
     let handle;
     try {
@@ -102,7 +103,9 @@ const ENGINES: { [E in EngineName]: (options: EngineOptions[E]) => Promise<Engin
       await handle.close().catch(() => {});
       throw error;
     }
-    return { handle, verified: "aside repl evaluated a probe call" };
+    const { updatedFrom, current, note } = handle.cliUpdate;
+    const cli = updatedFrom ? `; updated the Aside CLI from ${updatedFrom} to ${current}` : note ? `; ${note}` : "";
+    return { handle, verified: `aside repl evaluated a probe call${cli}` };
   },
   ego: async (options) => {
     const ego = options.ego ?? globalThis.ego;
