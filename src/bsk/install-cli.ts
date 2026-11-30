@@ -11,6 +11,9 @@ export const BSK_CLI_VERSION = "0.6.0";
 // The daemon/extension protocol that release speaks (PROTOCOL_VERSION in crates/bsk-protocol). Majors do not
 // interoperate: 0.6.0 moved to 2.0 and dropped the 1.x shims, so a 0.5.x daemon and a 0.6.x extension never connect.
 export const BSK_PROTOCOL_VERSION = "2.0";
+// The last release on protocol 1.x. An extension that still speaks 1.x (it updates on the browser's schedule, not
+// ours) connects only to this daemon, so a machine serving one stays here until the extension moves to 2.x.
+export const BSK_LEGACY_CLI_VERSION = "0.5.0";
 const RELEASE_TAG = `cli-v${BSK_CLI_VERSION}`;
 const INSTALL_SH = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.sh`;
 const INSTALL_PS1 = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.ps1`;

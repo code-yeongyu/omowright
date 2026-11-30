@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { readProperty } from "../read-property.ts";
-import { findBskBinary } from "./daemon-info.ts";
+import { findBskBinary, resolveBskHome } from "./daemon-info.ts";
 import { BskIpcClient } from "./ipc-client.ts";
 import type { BskClient } from "./ipc-client.ts";
 import { isTabGroupingExtension, listBrowsers, TAB_GROUPING_EXTENSION_STEP } from "./connect.ts";
@@ -17,8 +17,9 @@ import { identifyBrowser } from "./identify-browser.ts";
 import type { Identification, IdentifySignals } from "./identify-browser.ts";
 import type { CatalogBrowser, Exists } from "./browsers.ts";
 import { existsSync, readFileSync } from "node:fs";
-import { cliVersionDefault, installBskCli } from "./install-cli.ts";
-import { behindPin, UPGRADE_STEP, upgradeBskCli, warnNotice } from "./cli-upgrade.ts";
+import { cliVersionDefault, installBskCli, protocolMajor } from "./install-cli.ts";
+import { followRefusedExtension, releaseForMajor, releaseStep, upgradeBskCli, warnNotice } from "./cli-upgrade.ts";
+import { refusedPeer } from "./refused-peer.ts";
 import type { CliUpgrade, Notice, UpgradeCli } from "./cli-upgrade.ts";
 import { listOrEmpty } from "./reply-fields.ts";
 
@@ -58,6 +59,7 @@ export type InstallCli = (options: {
   platform: string;
   home: string;
   installDir?: string | undefined;
+  version?: string | undefined;
 }) => Promise<InstallOutcome>;
 
 export interface HumanStepEvent {
@@ -122,6 +124,7 @@ export interface BskOnboardReport {
 
 type NextStepInput = Pick<BskDoctorReport, "cli" | "daemon" | "browsers" | "browsersConnected" | "identification"> & {
   primary: RegisteredBrowser | null | undefined;
+  refusedRelease?: string | null;
 };
 
 // identifyBrowser returns a primary whenever it does not ask for a choice; reading one that is
@@ -261,8 +264,9 @@ function nextStepFor({
   browsersConnected,
   identification,
   primary: chosen,
+  refusedRelease,
 }: NextStepInput): string | null {
-  if (behindPin(cli.version, daemon.protocolVersion)) return UPGRADE_STEP;
+  if (refusedRelease && browsersConnected.length === 0) return releaseStep(refusedRelease);
   if (browsersConnected.length > 0)
     return browsersConnected.every(isTabGroupingExtension) ? TAB_GROUPING_EXTENSION_STEP : null;
   if (!cli.installed) return "Install the bsk CLI (bskOnboard() runs the official installer).";
@@ -305,6 +309,7 @@ export async function bskDoctor({
     now,
   });
   const outdatedExtensions = browsersConnected.filter(isTabGroupingExtension);
+  const refused = daemon.running ? refusedPeer(resolveBskHome({ ...env, HOME: home }), daemon.protocolVersion) : null;
   const report: BskDoctorReport = {
     cli,
     daemon,
@@ -313,9 +318,9 @@ export async function bskDoctor({
     identification,
     browsersConnected,
     outdatedExtensions,
-    ready: browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion),
+    ready: browsersConnected.length > outdatedExtensions.length,
   };
-  report.nextStep = nextStepFor(report);
+  report.nextStep = nextStepFor({ ...report, refusedRelease: refused && releaseForMajor(protocolMajor(refused.peer)) });
   return report;
 }
 
@@ -346,23 +351,17 @@ export async function bskOnboard({
     cli = install.installed ? await cliReport({ bskBin: install.bskBin, env, cliVersion }) : cli;
   }
   const ipc = client ?? new BskIpcClient({ env, bskBin: cli.bskBin ?? undefined, autoStart: true });
-  // An install this onboarding owns is moved to the pin: the CLI first, then a daemon still on an older protocol.
-  const toPin =
+  // An install this onboarding owns follows the extension its daemon is refusing (see followRefusedExtension).
+  const move: UpgradeCli | undefined =
     upgradeCli ??
     (client
       ? undefined
-      : () => upgradeBskCli({ env, bskBin: cli.bskBin ?? undefined, platform, installCli, cliVersion }));
+      : (version) => upgradeBskCli({ version, env, bskBin: cli.bskBin ?? undefined, platform, installCli, cliVersion }));
   let upgrade: CliUpgrade | null = null;
-  const moveToPin = async (run: UpgradeCli) => {
-    upgrade = await run();
-    onNotice(upgrade.notice);
-    cli = await cliReport({ bskBin: cli.bskBin, env, cliVersion });
-  };
-  if (toPin && cli.installed && behindPin(cli.version, null)) await moveToPin(toPin);
   let daemon = await daemonReport(ipc, 0);
-  if (toPin && !upgrade && behindPin(null, daemon.protocolVersion)) {
-    await moveToPin(toPin);
-    daemon = await daemonReport(ipc, 0);
+  if (daemon.running && listOrEmpty(daemon.browsers, "system.status browsers").length === 0) {
+    upgrade = await followRefusedExtension(ipc, { bskHome: resolveBskHome({ ...env, HOME: home }), upgrade: move, onNotice });
+    if (upgrade) [cli, daemon] = [await cliReport({ bskBin: cli.bskBin, env, cliVersion }), await daemonReport(ipc, 0)];
   }
   let browsersConnected = listOrEmpty(daemon.browsers, "system.status browsers");
   const { browsers, identification, primary } = await identify({
@@ -407,7 +406,7 @@ export async function bskOnboard({
   daemon = { ...daemon, browsers: browsersConnected };
   // An installed 0.4.0 extension needs the user to update it, not another registration: see bskDoctor.
   const outdatedExtensions = browsersConnected.filter(isTabGroupingExtension);
-  const ready = browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion);
+  const ready = browsersConnected.length > outdatedExtensions.length;
   if (!ready && outdatedExtensions.length > 0) {
     humanStep = TAB_GROUPING_EXTENSION_STEP;
     onHumanStep({
