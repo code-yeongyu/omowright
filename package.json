@@ -1,6 +1,6 @@
 {
   "name": "omowright",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "description": "OmOWright browser automation for standard Chromium CDP endpoints.",
   "keywords": [
     "accessibility-snapshot",
