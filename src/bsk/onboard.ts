@@ -407,8 +407,7 @@ export async function bskOnboard({
   daemon = { ...daemon, browsers: browsersConnected };
   // An installed 0.4.0 extension needs the user to update it, not another registration: see bskDoctor.
   const outdatedExtensions = browsersConnected.filter(isTabGroupingExtension);
-  const ready =
-    browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion);
+  const ready = browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion);
   if (!ready && outdatedExtensions.length > 0) {
     humanStep = TAB_GROUPING_EXTENSION_STEP;
     onHumanStep({

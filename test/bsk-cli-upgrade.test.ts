@@ -116,7 +116,9 @@ const quiet = { defaultBrowser: null, running: [], lastUsed: {} };
 
 test("bskDoctor is not ready on a CLI below the pin, even with a browser connected, and names the upgrade", async () => {
   const report = await bskDoctor({
-    client: stubClient({ "system.status": { protocol_version: "1.9", browsers: [{ instance_id: "a" }], sessions: [] } }),
+    client: stubClient({
+      "system.status": { protocol_version: "1.9", browsers: [{ instance_id: "a" }], sessions: [] },
+    }),
     platform: "linux",
     home: tmpdir(),
     bskBin: "/opt/tools/bsk",
