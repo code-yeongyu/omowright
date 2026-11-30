@@ -13,13 +13,15 @@
 // EOF. FAKE_ASIDE_HELP_HANG makes `aside repl --help` never answer; `aside mcp --help` lists tools.
 import { createInterface } from "node:readline";
 import vm from "node:vm";
+import { handleUpdateCommands, installedVersion } from "./fake-aside-update.ts";
 
-const VERSION = process.env["FAKE_ASIDE_CLI"] ?? "1.26.916.1741";
+const VERSION = installedVersion(process.env["FAKE_ASIDE_CLI"] ?? "1.26.916.1741");
 const SCRIPT_AT_EOF = VERSION.startsWith("1.26.1107");
 const argv = process.argv.slice(2);
 const accountAt = argv.indexOf("--account");
 const account = accountAt === -1 ? null : argv[accountAt + 1];
 const args = accountAt === -1 ? argv : argv.filter((_, i) => i !== accountAt && i !== accountAt + 1);
+await handleUpdateCommands(args, VERSION);
 if (args[0] === "--version") {
   process.stdout.write(`${VERSION}\n`);
   process.exit(0);
