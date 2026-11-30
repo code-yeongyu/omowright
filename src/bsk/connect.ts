@@ -1,6 +1,8 @@
 import { readProperty } from "../read-property.ts";
 import { BskIpcClient, BskRpcError } from "./ipc-client.ts";
 import type { BskClient } from "./ipc-client.ts";
+import { ensurePinnedProtocol, upgradeBskCli } from "./cli-upgrade.ts";
+import type { Notice, UpgradeCli } from "./cli-upgrade.ts";
 import { listOrEmpty, optionalProperty } from "./reply-fields.ts";
 import { BskSession } from "./session.ts";
 import { compact } from "./targets.ts";
@@ -126,6 +128,8 @@ export interface ConnectBrowserSkillOptions {
   height?: number;
   focused?: boolean;
   waitForBrowserMs?: number;
+  upgradeCli?: UpgradeCli | undefined;
+  onNotice?: Notice | undefined;
 }
 
 export async function connectBrowserSkill({
@@ -142,8 +146,21 @@ export async function connectBrowserSkill({
   height,
   focused = false,
   waitForBrowserMs = DEFAULT_WAIT_FOR_BROWSER_MS,
+  upgradeCli,
+  onNotice,
 }: ConnectBrowserSkillOptions = {}): Promise<BskSession> {
-  const ipc = client ?? new BskIpcClient({ home, env, sockPath, autoStart, timeoutMs, bskBin });
+  let ipc: BskClient;
+  let upgrade = upgradeCli;
+  if (client) {
+    ipc = client;
+  } else {
+    const own = new BskIpcClient({ home, env, sockPath, autoStart, timeoutMs, bskBin });
+    ipc = own;
+    // Only a daemon this library may start is upgraded; a caller's transport or BSK_AUTO_START=0 gets the remedy.
+    if (!upgrade && autoStart !== false && (env ?? process.env)["BSK_AUTO_START"] !== "0")
+      upgrade = () => upgradeBskCli({ env: env ?? process.env, bskHome: own.home, bskBin });
+  }
+  await ensurePinnedProtocol(ipc, { upgrade, onNotice });
   const browsers = await listBrowsers(ipc, { waitForBrowserMs });
   if (browsers.length === 0) {
     throw new BskRpcError(

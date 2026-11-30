@@ -116,7 +116,7 @@ test("bskDoctor reports each layer: cli, daemon, browsers, extension registratio
   const daemon = await startFakeBskDaemon({
     handlers: {
       "system.status": () => ({
-        result: { daemon_version: "0.3.0-fake", protocol_version: "1.3", browsers: [], sessions: [] },
+        result: { daemon_version: "0.3.0-fake", protocol_version: "2.0", browsers: [], sessions: [] },
       }),
     },
   });
@@ -134,7 +134,7 @@ test("bskDoctor reports each layer: cli, daemon, browsers, extension registratio
     assert.equal(report.cli.installed, false);
     assert.equal(report.daemon.running, true);
     assert.equal(report.daemon.version, "0.3.0-fake");
-    assert.equal(report.daemon.protocolVersion, "1.3");
+    assert.equal(report.daemon.protocolVersion, "2.0");
     assert.deepEqual(report.browsersConnected, []);
     assert.equal(report.browsers.length, 1);
     assert.equal(report.browsers[0]?.id, "chrome");
@@ -153,7 +153,7 @@ test("bskDoctor is ready when a browser is connected", async () => {
       "system.status": () => ({
         result: {
           daemon_version: "0.3.0-fake",
-          protocol_version: "1.3",
+          protocol_version: "2.0",
           browsers: [{ instance_id: "abc", browser_name: "chrome", browser_version: "153" }],
           sessions: [],
         },
@@ -169,11 +169,11 @@ test("bskDoctor is ready when a browser is connected", async () => {
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.3.0",
+      cliVersion: async () => "bsk 0.6.0",
       waitForBrowserMs: 0,
     });
     assert.equal(report.cli.installed, true);
-    assert.equal(report.cli.version, "0.3.0");
+    assert.equal(report.cli.version, "0.6.0");
     assert.equal(report.browsersConnected.length, 1);
     assert.equal(report.ready, true);
     assert.equal(report.nextStep, null);
@@ -224,7 +224,7 @@ test("a daemon start the host's Job Object refuses is named, and the next step i
     home,
     ...scoped(home),
     bskBin: "/fake/bsk",
-    cliVersion: async () => "bsk 0.3.3",
+    cliVersion: async () => "bsk 0.6.0",
     waitForBrowserMs: 0,
   };
   try {
@@ -258,7 +258,7 @@ test("bskOnboard runs install -> daemon -> register and returns the single human
         return {
           result: {
             daemon_version: "0.3.0-fake",
-            protocol_version: "1.3",
+            protocol_version: "2.0",
             browsers: connected,
             sessions: [],
             waited: field(frame.params, "wait_for_browser_ms"),
@@ -281,7 +281,7 @@ test("bskOnboard runs install -> daemon -> register and returns the single human
         events.push("install");
         return { installed: true, bskBin: "/fake/bsk", restoredRcFiles: [] };
       },
-      cliVersion: async () => "bsk 0.3.0",
+      cliVersion: async () => "bsk 0.6.0",
       onHumanStep: (step) => {
         events.push(`human:${step.browser}`);
       },
@@ -323,7 +323,7 @@ test("bskOnboard with no daemon names the daemon and sends the user nothing, sin
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.3.3",
+      cliVersion: async () => "bsk 0.6.0",
       onHumanStep: (step) => steps.push(step),
       waitForBrowserMs: 0,
       waitTotalMs: 0,
@@ -345,7 +345,7 @@ test("bskOnboard never launches a headless browser when no browser is found; it 
   const daemon = await startFakeBskDaemon({
     handlers: {
       "system.status": () => ({
-        result: { daemon_version: "0.3.0-fake", protocol_version: "1.3", browsers: [], sessions: [] },
+        result: { daemon_version: "0.3.0-fake", protocol_version: "2.0", browsers: [], sessions: [] },
       }),
     },
   });
@@ -359,7 +359,7 @@ test("bskOnboard never launches a headless browser when no browser is found; it 
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.3.0",
+      cliVersion: async () => "bsk 0.6.0",
       installCli: async () => {
         installs += 1;
         return { installed: false, bskBin: null, restoredRcFiles: [] };
@@ -385,7 +385,7 @@ test("bskDoctor is not ready while the only connected extension is the tab-group
       "system.status": () => ({
         result: {
           daemon_version: "0.4.0-fake",
-          protocol_version: "1.7",
+          protocol_version: "2.0",
           browsers: [
             { instance_id: "abc", browser_name: "chrome", browser_version: "153", extension_version: "0.4.0" },
           ],
@@ -403,7 +403,7 @@ test("bskDoctor is not ready while the only connected extension is the tab-group
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.4.0",
+      cliVersion: async () => "bsk 0.6.0",
       waitForBrowserMs: 0,
     });
     assert.equal(report.ready, false);
@@ -426,7 +426,7 @@ test("bskDoctor is ready with a BrowserSkill 0.3.x extension, which has no share
       "system.status": () => ({
         result: {
           daemon_version: "0.4.0-fake",
-          protocol_version: "1.7",
+          protocol_version: "2.0",
           browsers: [
             { instance_id: "abc", browser_name: "chrome", browser_version: "153", extension_version: "0.3.2" },
           ],
@@ -444,7 +444,7 @@ test("bskDoctor is ready with a BrowserSkill 0.3.x extension, which has no share
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.4.0",
+      cliVersion: async () => "bsk 0.6.0",
       waitForBrowserMs: 0,
     });
     assert.equal(report.ready, true);
@@ -461,7 +461,7 @@ test("bskOnboard is not ready while the only connected extension is the tab-grou
       "system.status": () => ({
         result: {
           daemon_version: "0.4.0-fake",
-          protocol_version: "1.7",
+          protocol_version: "2.0",
           browsers: [
             { instance_id: "abc", browser_name: "chrome", browser_version: "153", extension_version: "0.4.0" },
           ],
@@ -480,7 +480,7 @@ test("bskOnboard is not ready while the only connected extension is the tab-grou
       client,
       ...scoped(home),
       bskBin: "/fake/bsk",
-      cliVersion: async () => "bsk 0.4.0",
+      cliVersion: async () => "bsk 0.6.0",
       onHumanStep: (step) => {
         steps.push(step);
       },

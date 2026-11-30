@@ -15,7 +15,7 @@ export interface DaemonInfo {
 }
 
 export interface StartDaemonOptions {
-  home?: string;
+  home?: string | undefined;
   env?: NodeJS.ProcessEnv;
   bskBin?: string | undefined;
   timeoutMs?: number;
@@ -164,6 +164,17 @@ function runToExit(
       resolve({ code, output: output.trim() });
     });
   });
+}
+
+// Stops whatever daemon `home` publishes, an older release's after an upgrade. A stop that finds none is not an
+// error; a daemon that refuses to stop shows up as the old protocol on the next status read.
+export async function stopDaemonWithCli({
+  home,
+  env = process.env,
+  bskBin = findBskBinary(env),
+  timeoutMs = 20_000,
+}: StartDaemonOptions = {}): Promise<void> {
+  await runToExit(bskBin, ["daemon", "stop"], { env: daemonEnv(env, home), timeoutMs, label: "bsk daemon stop" });
 }
 
 export async function startDaemonWithCli({
