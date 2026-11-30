@@ -223,12 +223,15 @@ may have enabled; `unregisterExternalExtension({ browser })` does it on request.
 
 The library pins one bsk release (`BSK_CLI_VERSION`, 0.6.0, protocol 2.0).
 Protocol majors do not interoperate: extension 0.6.0 never connects to a 0.5.x
-daemon. When the daemon reports an older major, `connectBrowserSkill()` and
-`bskOnboard()` install the pinned CLI over the old one (same directory), stop
-the old daemon, start the pinned one and print one `omowright:` line (pass
-`onNotice` to route it). A caller-supplied `client` or `BSK_AUTO_START=0` gets
-`protocol_mismatch` with the remedy instead; `bskDoctor()` reports the upgrade
-as its next step.
+daemon, and a 0.6.0 daemon refuses every 1.x extension. The extension updates on
+the browser's schedule, so the daemon follows it: a daemon that serves a browser
+is left alone, whatever its release. When no browser is connected and the
+daemon's log shows it refused an extension on another major in the last minute,
+`connectBrowserSkill()` and `bskOnboard()` install that major's release over the
+CLI (same directory; 0.5.0 for 1.x, 0.6.0 for 2.x), stop the old daemon, start
+the new one and print one `omowright:` line (pass `onNotice` to route it). A
+caller-supplied `client` or `BSK_AUTO_START=0` gets `protocol_mismatch` with the
+remedy instead; `bskDoctor()` reports the move as its next step.
 
 `bskOnboard` runs, in order: the official `install.sh` / `install.ps1` into
 `~/.local/bin` (any PATH lines the installer appends to shell rc files are

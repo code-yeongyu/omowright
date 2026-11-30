@@ -1,7 +1,8 @@
 import { readProperty } from "../read-property.ts";
 import { BskIpcClient, BskRpcError } from "./ipc-client.ts";
 import type { BskClient } from "./ipc-client.ts";
-import { ensurePinnedProtocol, upgradeBskCli } from "./cli-upgrade.ts";
+import { followRefusedExtension, refuseNewerProtocol, upgradeBskCli } from "./cli-upgrade.ts";
+import { resolveBskHome } from "./daemon-info.ts";
 import type { Notice, UpgradeCli } from "./cli-upgrade.ts";
 import { listOrEmpty, optionalProperty } from "./reply-fields.ts";
 import { BskSession } from "./session.ts";
@@ -151,17 +152,21 @@ export async function connectBrowserSkill({
 }: ConnectBrowserSkillOptions = {}): Promise<BskSession> {
   let ipc: BskClient;
   let upgrade = upgradeCli;
+  let bskHome = home ?? resolveBskHome(env);
   if (client) {
     ipc = client;
   } else {
     const own = new BskIpcClient({ home, env, sockPath, autoStart, timeoutMs, bskBin });
     ipc = own;
-    // Only a daemon this library may start is upgraded; a caller's transport or BSK_AUTO_START=0 gets the remedy.
+    bskHome = own.home;
+    // Only a daemon this library may start is moved; a caller's transport or BSK_AUTO_START=0 gets the remedy.
     if (!upgrade && autoStart !== false && (env ?? process.env)["BSK_AUTO_START"] !== "0")
-      upgrade = () => upgradeBskCli({ env: env ?? process.env, bskHome: own.home, bskBin });
+      upgrade = (version) => upgradeBskCli({ version, env: env ?? process.env, bskHome: own.home, bskBin });
   }
-  await ensurePinnedProtocol(ipc, { upgrade, onNotice });
-  const browsers = await listBrowsers(ipc, { waitForBrowserMs });
+  const daemonProtocol = await refuseNewerProtocol(ipc);
+  let browsers = await listBrowsers(ipc, { waitForBrowserMs });
+  if (browsers.length === 0 && (await followRefusedExtension(ipc, { daemonProtocol, bskHome, upgrade, onNotice })))
+    browsers = await listBrowsers(ipc, { waitForBrowserMs });
   if (browsers.length === 0) {
     throw new BskRpcError(
       "no_browser_connected",
