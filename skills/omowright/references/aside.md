@@ -60,6 +60,7 @@ them, use the next engine.
   or a site that may be open, list first and attach:
 
   ```js
+  // given: aside
   const tabs = await aside.run("return (await listBrowserTabs()).map(({ targetId, active, title, url }) => ({ targetId, active, title, url }));");
   await aside.run("await attachActiveBrowserTab();"); // or attachBrowserTab(targetId)
   ```
