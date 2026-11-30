@@ -47,9 +47,25 @@ const GRACEFUL_CLOSE_TIMEOUT_MS = 2_000;
 const STDIO_TAIL_LIMIT = 16_384;
 const EXIT_STDERR_DRAIN_MS = 1_000;
 
+/**
+ * A CDP pipe to a browser someone else runs (a Doriterm pane's browser, hosted by hc): the same
+ * NUL-delimited frames as a launched browser's fds 3 and 4. Closing it ends this client's
+ * connection, never the browser, which other clients share.
+ */
+export interface PipeLink {
+  readStream: Readable;
+  writeStream: Writable;
+  /** Settles when the other side ends the pipe. */
+  exited: Promise<unknown>;
+  close(): Promise<void>;
+  headless: boolean;
+}
+
 export interface PipeCdpClientOptions {
-  /** Required: the constructor throws a TypeError without it. */
+  /** Required unless `link` is given: the constructor throws a TypeError without either. */
   browserPath?: string | undefined;
+  /** Opens the pipe instead of launching a browser. */
+  link?: (() => Promise<PipeLink>) | undefined;
   browserArgs?: readonly string[] | undefined;
   /** Spawn options for the browser process; `stdio` is always owned by the client. */
   spawnOptions?: Omit<SpawnOptions, "stdio"> | undefined;
@@ -148,6 +164,8 @@ export class PipeCdpClient implements CdpTransport {
   #stdioTail = "";
   #stderrHead = "";
   #dialogPolicy: DialogPolicy;
+  #link: (() => Promise<PipeLink>) | undefined;
+  #linked: PipeLink | undefined;
   transportEvents = new Emittery<void>();
   logId: string;
 
@@ -159,9 +177,11 @@ export class PipeCdpClient implements CdpTransport {
     readinessTimeoutMs,
     logId,
     dialogPolicy,
+    link,
   }: PipeCdpClientOptions) {
-    if (!browserPath) throw new TypeError("PipeCdpClient requires browserPath");
-    this.#browserPath = browserPath;
+    if (!browserPath && !link) throw new TypeError("PipeCdpClient requires browserPath");
+    this.#browserPath = browserPath ?? "";
+    this.#link = link;
     this.#browserArgs = browserArgs;
     this.#spawnOptions = spawnOptions;
     this.#commandTimeoutMs = commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
@@ -174,6 +194,7 @@ export class PipeCdpClient implements CdpTransport {
     return this.#connected;
   }
   get isHeadless() {
+    if (this.#linked) return this.#linked.headless;
     return this.#browserArgs.some((arg) => /^--headless(?:=|$)/.test(arg));
   }
   get childProcess() {
@@ -190,6 +211,7 @@ export class PipeCdpClient implements CdpTransport {
   async ensureConnected() {
     this.#closedByCaller = false;
     if (this.#connected) return;
+    if (this.#link) return this.#connectLink(this.#link);
     // Never inherit stdout/stderr: Chromium writes startup noise to both (e.g.
     // the PartitionAlloc shim's "Trying to load the allocator multiple times"
     // line and GoogleUpdater child logs), and inherited fds would spray it raw
@@ -297,6 +319,62 @@ export class PipeCdpClient implements CdpTransport {
       await this.transportEvents.emit("connected");
     } catch (error) {
       await this.#quitFailedLaunch();
+      throw error;
+    }
+  }
+
+  async #connectLink(open: () => Promise<PipeLink>) {
+    const linked = await open();
+    const launch = {};
+    this.#launch = launch;
+    const owned =
+      <A extends unknown[]>(listener: (...args: A) => void) =>
+      (...args: A) => {
+        if (this.#launch === launch) listener(...args);
+      };
+    this.#linked = linked;
+    this.#launchId = `${this.logId}:link`;
+    this.#launchedAt = performance.now();
+    this.#receivedBytes = 0;
+    this.#malformedFrameCount = 0;
+    this.#frames = new NulFrameReader();
+    this.#sessionTargets.clear();
+    this.#closedSessions.clear();
+    this.#writeStream = linked.writeStream;
+    this.#readStream = linked.readStream;
+    linked.readStream.on(
+      "data",
+      owned((chunk: Buffer) => this.#onData(chunk)),
+    );
+    for (const event of ["end", "close"] as const) {
+      linked.readStream.on(
+        event,
+        owned(() => this.#failCommands(CdpPipeClosedError, `CDP pipe read stream ${event}`)),
+      );
+    }
+    for (const stream of [linked.writeStream, linked.readStream]) {
+      stream.on(
+        "error",
+        owned((error: Error) => this.#failAll(Error(`CDP pipe error: ${error.message}`))),
+      );
+    }
+    void linked.exited.then(
+      owned(() => {
+        this.#connected = false;
+        this.#failAll(Error("CDP pipe link closed"));
+        this.transportEvents.emit("disconnected").catch(() => {});
+      }),
+    );
+    this.#connected = true;
+    try {
+      await this.#dispatch("Browser.getVersion", undefined, undefined, { timeoutMs: this.#readinessTimeoutMs });
+      await this.#dispatch("Target.setDiscoverTargets", { discover: true }).catch(() => {});
+      await this.transportEvents.emit("connected");
+    } catch (error) {
+      this.#connected = false;
+      this.#linked = undefined;
+      this.#failAll(Error("CDP pipe link failed"));
+      await linked.close();
       throw error;
     }
   }
@@ -469,6 +547,14 @@ export class PipeCdpClient implements CdpTransport {
 
   async close() {
     this.#closedByCaller = true;
+    const linked = this.#linked;
+    if (linked) {
+      this.#linked = undefined;
+      this.#connected = false;
+      this.#failAll(Error("CDP pipe client closed"));
+      await linked.close();
+      return;
+    }
     const child = this.#child;
     this.#child = undefined;
     if (child && child.exitCode === null) {
