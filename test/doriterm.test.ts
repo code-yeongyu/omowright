@@ -55,76 +55,88 @@ function fakePaneBrowser(options: { refuse?: Error } = {}) {
   return { browser, sent, calls };
 }
 
-  test(
-    "hosts the pane's browser, then drives its existing tab over the SDK stream",
-    { skip: !SHELL && "no chromium binary found" },
-    async () => {
-      const profile = mkdtempSync(path.join(tmpdir(), "omowright-doriterm-"));
-      const shell = spawn(String(SHELL), ["--headless", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "data:text/html,<title>pane</title>"], {
+test(
+  "hosts the pane's browser, then drives its existing tab over the SDK stream",
+  { skip: !SHELL && "no chromium binary found" },
+  async () => {
+    const profile = mkdtempSync(path.join(tmpdir(), "omowright-doriterm-"));
+    const shell = spawn(
+      String(SHELL),
+      ["--headless", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "data:text/html,<title>pane</title>"],
+      {
         stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
-      });
-      const [toBrowser, fromBrowser] = [shell.stdio[3], shell.stdio[4]];
-      assert.ok(toBrowser && "write" in toBrowser && fromBrowser && "on" in fromBrowser);
-      const calls: string[] = [];
-      // hc's browser host, reduced to its contract: host, then a byte stream to the pane's browser.
-      const browser: DoritermBrowserApi = {
-        host: async (pane) => void calls.push(`host ${pane}`),
-        stream: async (pane, { onData }) => {
-          calls.push(`stream ${pane}`);
-          fromBrowser.on("data", (chunk: Buffer) => onData(chunk));
-          return {
-            write: async (bytes) => void toBrowser.write(bytes),
-            closed: once(shell, "exit"),
-            close: () => calls.push("close"),
-          };
-        },
-      };
-      try {
-        const page = await connectDoriterm({ pane: "box/tb3/p7", on: "box", browser });
-        assert.deepEqual(calls.slice(0, 2), ["host box/tb3/p7", "stream box/tb3/p7"]);
-        assert.equal(await page.title(), "pane", "the pane's own tab, not a new one");
-        assert.equal(await page.evaluate("2 + 3"), 5);
-      } finally {
-        shell.kill();
-        await once(shell, "exit");
-        removeTreeSync(profile);
-      }
-    },
-  );
-
-  test("a pane on another machine than `on` is refused before anything opens", async () => {
-    const { browser, calls } = fakePaneBrowser();
-    await assert.rejects(connectDoriterm({ pane: "box/tb3/p7", on: "other", browser }), TypeError);
-    assert.deepEqual(calls, []);
-  });
-
-  test("closing a linked client ends its stream and never closes the shared browser", async () => {
-    const { browser, sent, calls } = fakePaneBrowser();
-    const client = new PipeCdpClient({
-      link: async () => {
-        const { PassThrough, Writable } = await import("node:stream");
-        const readStream = new PassThrough();
-        const stream = await browser.stream("box/tb3/p7", { onData: (b) => readStream.write(Buffer.from(b)) });
-        const writeStream = new Writable({
-          write: (chunk: Buffer, _e, done) => {
-            void (async () => {
-              await stream.write(chunk);
-              done();
-            })();
-          },
-        });
-        return { readStream, writeStream, exited: stream.closed, close: async () => stream.close(), headless: true };
       },
-    });
-    await client.ensureConnected();
-    assert.equal(client.isHeadless, true);
-    await client.close();
-    assert.equal(calls.at(-1), "close");
-    assert.equal(sent.some((m) => m.method === "Browser.close"), false);
-  });
+    );
+    const [toBrowser, fromBrowser] = [shell.stdio[3], shell.stdio[4]];
+    assert.ok(toBrowser && "write" in toBrowser && fromBrowser && "on" in fromBrowser);
+    const calls: string[] = [];
+    let written = "";
+    // hc's browser host, reduced to its contract: host, then a byte stream to the pane's browser.
+    const browser: DoritermBrowserApi = {
+      host: async (pane) => void calls.push(`host ${pane}`),
+      stream: async (pane, { onData }) => {
+        calls.push(`stream ${pane}`);
+        fromBrowser.on("data", (chunk: Buffer) => onData(chunk));
+        return {
+          write: async (bytes) => {
+            written += Buffer.from(bytes).toString("utf8");
+            toBrowser.write(bytes);
+          },
+          closed: once(shell, "exit"),
+          close: () => calls.push("close"),
+        };
+      },
+    };
+    try {
+      const page = await connectDoriterm({ pane: "box/tb3/p7", on: "box", browser });
+      assert.deepEqual(calls.slice(0, 2), ["host box/tb3/p7", "stream box/tb3/p7"]);
+      assert.ok(written.includes('"Target.attachToTarget"'), "attached to the pane's tab");
+      assert.ok(!written.includes('"Target.createTarget"'), "the pane's own tab, not a new one");
+      assert.equal(await page.evaluate("2 + 3"), 5);
+    } finally {
+      shell.kill();
+      await once(shell, "exit");
+      removeTreeSync(profile);
+    }
+  },
+);
 
-  test("the SDK's refusal (another agent holds the pane) reaches the caller unchanged", async () => {
-    const held = Object.assign(new Error("box/tb3/p7 is driven by t9"), { kind: "wrong_state", code: "held" });
-    const { browser } = fakePaneBrowser({ refuse: held });
-    await assert.rejects(connectDoriterm({ pane: "box/tb3/p7", browser }), (error) => error === held);
+test("a pane on another machine than `on` is refused before anything opens", async () => {
+  const { browser, calls } = fakePaneBrowser();
+  await assert.rejects(connectDoriterm({ pane: "box/tb3/p7", on: "other", browser }), TypeError);
+  assert.deepEqual(calls, []);
+});
+
+test("closing a linked client ends its stream and never closes the shared browser", async () => {
+  const { browser, sent, calls } = fakePaneBrowser();
+  const client = new PipeCdpClient({
+    link: async () => {
+      const { PassThrough, Writable } = await import("node:stream");
+      const readStream = new PassThrough();
+      const stream = await browser.stream("box/tb3/p7", { onData: (b) => readStream.write(Buffer.from(b)) });
+      const writeStream = new Writable({
+        write: (chunk: Buffer, _e, done) => {
+          void (async () => {
+            await stream.write(chunk);
+            done();
+          })();
+        },
+      });
+      return { readStream, writeStream, exited: stream.closed, close: async () => stream.close(), headless: true };
+    },
   });
+  await client.ensureConnected();
+  assert.equal(client.isHeadless, true);
+  await client.close();
+  assert.equal(calls.at(-1), "close");
+  assert.equal(
+    sent.some((m) => m.method === "Browser.close"),
+    false,
+  );
+});
+
+test("the SDK's refusal (another agent holds the pane) reaches the caller unchanged", async () => {
+  const held = Object.assign(new Error("box/tb3/p7 is driven by t9"), { kind: "wrong_state", code: "held" });
+  const { browser } = fakePaneBrowser({ refuse: held });
+  await assert.rejects(connectDoriterm({ pane: "box/tb3/p7", browser }), (error) => error === held);
+});
