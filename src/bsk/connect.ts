@@ -128,8 +128,8 @@ export interface ConnectBrowserSkillOptions {
   height?: number;
   focused?: boolean;
   waitForBrowserMs?: number;
-  upgradeCli?: UpgradeCli;
-  onNotice?: Notice;
+  upgradeCli?: UpgradeCli | undefined;
+  onNotice?: Notice | undefined;
 }
 
 export async function connectBrowserSkill({

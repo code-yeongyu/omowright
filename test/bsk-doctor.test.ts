@@ -134,7 +134,7 @@ test("bskDoctor reports each layer: cli, daemon, browsers, extension registratio
     assert.equal(report.cli.installed, false);
     assert.equal(report.daemon.running, true);
     assert.equal(report.daemon.version, "0.3.0-fake");
-    assert.equal(report.daemon.protocolVersion, "1.3");
+    assert.equal(report.daemon.protocolVersion, "2.0");
     assert.deepEqual(report.browsersConnected, []);
     assert.equal(report.browsers.length, 1);
     assert.equal(report.browsers[0]?.id, "chrome");

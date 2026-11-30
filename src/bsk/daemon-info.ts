@@ -15,7 +15,7 @@ export interface DaemonInfo {
 }
 
 export interface StartDaemonOptions {
-  home?: string;
+  home?: string | undefined;
   env?: NodeJS.ProcessEnv;
   bskBin?: string | undefined;
   timeoutMs?: number;

@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { readProperty } from "../read-property.ts";
 import { findBskBinary, stopDaemonWithCli } from "./daemon-info.ts";
+import type { StartDaemonOptions } from "./daemon-info.ts";
 import { BskRpcError } from "./ipc-client.ts";
 import type { BskClient } from "./ipc-client.ts";
 import {
@@ -39,7 +40,7 @@ export interface UpgradeBskCliOptions {
     installDir?: string | undefined;
   }) => Promise<{ installed: boolean; bskBin: string | null }>;
   cliVersion?: (bskBin: string) => Promise<string | null>;
-  stopDaemon?: (options: { home?: string | undefined; env: NodeJS.ProcessEnv; bskBin: string }) => Promise<unknown>;
+  stopDaemon?: (options: StartDaemonOptions) => Promise<unknown>;
 }
 
 const PINNED = `bsk ${BSK_CLI_VERSION} (protocol ${BSK_PROTOCOL_VERSION})`;

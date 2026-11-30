@@ -99,8 +99,8 @@ export interface BskOnboardOptions extends BskDoctorOptions {
   installCli?: InstallCli;
   onHumanStep?: (event: HumanStepEvent) => void;
   waitTotalMs?: number;
-  upgradeCli?: UpgradeCli;
-  onNotice?: Notice;
+  upgradeCli?: UpgradeCli | undefined;
+  onNotice?: Notice | undefined;
 }
 
 export interface BskOnboardReport {
