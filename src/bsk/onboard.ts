@@ -356,11 +356,16 @@ export async function bskOnboard({
     upgradeCli ??
     (client
       ? undefined
-      : (version) => upgradeBskCli({ version, env, bskBin: cli.bskBin ?? undefined, platform, installCli, cliVersion }));
+      : (version) =>
+          upgradeBskCli({ version, env, bskBin: cli.bskBin ?? undefined, platform, installCli, cliVersion }));
   let upgrade: CliUpgrade | null = null;
   let daemon = await daemonReport(ipc, 0);
   if (daemon.running && listOrEmpty(daemon.browsers, "system.status browsers").length === 0) {
-    upgrade = await followRefusedExtension(ipc, { bskHome: resolveBskHome({ ...env, HOME: home }), upgrade: move, onNotice });
+    upgrade = await followRefusedExtension(ipc, {
+      bskHome: resolveBskHome({ ...env, HOME: home }),
+      upgrade: move,
+      onNotice,
+    });
     if (upgrade) [cli, daemon] = [await cliReport({ bskBin: cli.bskBin, env, cliVersion }), await daemonReport(ipc, 0)];
   }
   let browsersConnected = listOrEmpty(daemon.browsers, "system.status browsers");

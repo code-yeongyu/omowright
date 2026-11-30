@@ -66,14 +66,20 @@ test("upgradeBskCli fails with a coded error and stops nothing when the installe
 // A bsk home whose daemon log carries the refusals bsk writes when an extension on another major keeps retrying.
 type Kick = { peer: string; local: string; agoMs: number };
 
-function bskHomeWithKicks(kicks: Kick[], home: string = mkdtempSync(path.join(tmpdir(), "omowright-bsk-home-"))): string {
+function bskHomeWithKicks(
+  kicks: Kick[],
+  home: string = mkdtempSync(path.join(tmpdir(), "omowright-bsk-home-")),
+): string {
   mkdirSync(home, { recursive: true });
   const now = Date.now();
   const lines = kicks.map(({ peer, local, agoMs }) =>
     JSON.stringify({
       timestamp: new Date(now - agoMs).toISOString(),
       level: "WARN",
-      fields: { message: "ws connection error", error: `kicked: protocol major mismatch (peer=${peer}, local=${local})` },
+      fields: {
+        message: "ws connection error",
+        error: `kicked: protocol major mismatch (peer=${peer}, local=${local})`,
+      },
       target: "bsk::daemon::ws",
     }),
   );
@@ -83,7 +89,7 @@ function bskHomeWithKicks(kicks: Kick[], home: string = mkdtempSync(path.join(tm
 
 interface DaemonState {
   protocol: string;
-  browsers: unknown[];
+  browsers: readonly unknown[];
 }
 
 // A daemon that becomes `after` once the CLI is moved; `moves` records the release each move asked for.
@@ -149,9 +155,30 @@ for (const [label, kick, before, after, release] of [
 }
 
 for (const [label, kicks, protocols, withUpgrade, code, remedy] of [
-  ["a refusal older than a minute", [{ peer: "1.3", local: "2.0", agoMs: 300_000 }], ["2.0"], true, "no_browser_connected", /no browser extension is connected/],
-  ["a refusal logged by the daemon it replaced", [{ peer: "2.0", local: "1.9", agoMs: 1_000 }], ["2.0"], true, "no_browser_connected", /no browser extension is connected/],
-  ["a caller transport refusing a 1.x extension", [{ peer: "1.3", local: "2.0", agoMs: 1_000 }], ["2.0"], false, "protocol_mismatch", /bsk 0\.5\.0/],
+  [
+    "a refusal older than a minute",
+    [{ peer: "1.3", local: "2.0", agoMs: 300_000 }],
+    ["2.0"],
+    true,
+    "no_browser_connected",
+    /no browser extension is connected/,
+  ],
+  [
+    "a refusal logged by the daemon it replaced",
+    [{ peer: "2.0", local: "1.9", agoMs: 1_000 }],
+    ["2.0"],
+    true,
+    "no_browser_connected",
+    /no browser extension is connected/,
+  ],
+  [
+    "a caller transport refusing a 1.x extension",
+    [{ peer: "1.3", local: "2.0", agoMs: 1_000 }],
+    ["2.0"],
+    false,
+    "protocol_mismatch",
+    /bsk 0\.5\.0/,
+  ],
   ["a daemon newer than the pin", [], ["3.0"], true, "protocol_mismatch", /update omowright/],
 ] as const) {
   test(`connectBrowserSkill moves nothing for ${label} and starts no session`, async (t) => {
@@ -159,7 +186,12 @@ for (const [label, kicks, protocols, withUpgrade, code, remedy] of [
     t.after(() => rmSync(bskHome, { recursive: true, force: true }));
     const { client, moves, upgradeCli } = daemon({ protocol: protocols[0], browsers: [] });
     await assert.rejects(
-      connectBrowserSkill({ client, home: bskHome, upgradeCli: withUpgrade ? upgradeCli : undefined, waitForBrowserMs: 10 }),
+      connectBrowserSkill({
+        client,
+        home: bskHome,
+        upgradeCli: withUpgrade ? upgradeCli : undefined,
+        waitForBrowserMs: 10,
+      }),
       (err) => {
         assert.equal(field(err, "code"), code);
         assert.match(String(field(err, "message")), remedy);
@@ -216,7 +248,10 @@ test("bskDoctor names the release a refused extension needs as its next step", a
 test("bskOnboard moves a daemon refusing a 1.x extension to bsk 0.5.0 and reports it ready", async (t) => {
   const home = userHomeWithKicks([{ peer: "1.3", local: "2.0", agoMs: 1_000 }]);
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { client, moves, upgradeCli } = daemon({ protocol: "2.0", browsers: [] }, { protocol: "1.9", browsers: [v1Browser] });
+  const { client, moves, upgradeCli } = daemon(
+    { protocol: "2.0", browsers: [] },
+    { protocol: "1.9", browsers: [v1Browser] },
+  );
   const report = await bskOnboard({
     ...doctorBase,
     home,

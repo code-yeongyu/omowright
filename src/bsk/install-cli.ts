@@ -40,7 +40,7 @@ export interface InstallBskCliOptions {
   platform?: string;
   home?: string;
   installDir?: string | undefined;
-  version?: string;
+  version?: string | undefined;
   run?: InstallRunner;
 }
 

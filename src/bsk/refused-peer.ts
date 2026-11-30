@@ -24,7 +24,7 @@ function newestLog(home: string): string | null {
   } catch {
     return null;
   }
-  const logs = names.filter((name) => LOG_NAME.test(name)).sort();
+  const logs = names.filter((name) => LOG_NAME.test(name)).toSorted();
   const newest = logs.at(-1);
   return newest === undefined ? null : path.join(home, newest);
 }
