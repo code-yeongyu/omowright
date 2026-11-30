@@ -285,7 +285,7 @@ test("connectBrowserSkill starts a session on the daemon and hands back a live B
   assert.equal(session.sessionId, "wxyz");
   assert.equal(session.browserInstanceId, "inst-1");
   assert.equal(session.agentWindowId, 42);
-  const status = client.calls.filter((c) => c.method === "system.status").at(-1);
+  const status = client.calls.findLast((c) => c.method === "system.status");
   assert.deepEqual(status?.params, { wait_for_browser_ms: 15_000 });
 });
 
