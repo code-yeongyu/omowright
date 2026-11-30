@@ -52,12 +52,18 @@ async function installedBrowserApi(): Promise<DoritermBrowserApi> {
 async function linkTo(browser: DoritermBrowserApi, pane: string): Promise<PipeLink> {
   const readStream = new PassThrough();
   const stream = await browser.stream(pane, { onData: (bytes) => readStream.write(Buffer.from(bytes)) });
+  const forward = async (chunk: Buffer, done: (error?: Error) => void) => {
+    let failure: Error | undefined;
+    try {
+      await stream.write(chunk);
+    } catch (error) {
+      failure = error instanceof Error ? error : Error(String(error));
+    }
+    done(failure);
+  };
   const writeStream = new Writable({
     write(chunk: Buffer, _encoding, done) {
-      stream.write(chunk).then(
-        () => done(),
-        (error: unknown) => done(error instanceof Error ? error : Error(String(error))),
-      );
+      void forward(chunk, done);
     },
   });
   const exited = stream.closed.then(() => {

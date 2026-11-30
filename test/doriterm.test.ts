@@ -105,7 +105,14 @@ function fakePaneBrowser(options: { refuse?: Error } = {}) {
         const { PassThrough, Writable } = await import("node:stream");
         const readStream = new PassThrough();
         const stream = await browser.stream("box/tb3/p7", { onData: (b) => readStream.write(Buffer.from(b)) });
-        const writeStream = new Writable({ write: (chunk: Buffer, _e, done) => void stream.write(chunk).then(() => done()) });
+        const writeStream = new Writable({
+          write: (chunk: Buffer, _e, done) => {
+            void (async () => {
+              await stream.write(chunk);
+              done();
+            })();
+          },
+        });
         return { readStream, writeStream, exited: stream.closed, close: async () => stream.close(), headless: true };
       },
     });
