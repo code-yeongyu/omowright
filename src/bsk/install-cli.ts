@@ -8,6 +8,9 @@ import { windowsSystemTool } from "../owner-only.ts";
 // daemon's own update check is pointed at the same release (see daemonEnv), so the CLI a user runs
 // changes only when this constant does.
 export const BSK_CLI_VERSION = "0.6.0";
+// The daemon/extension protocol that release speaks (PROTOCOL_VERSION in crates/bsk-protocol). Majors do not
+// interoperate: 0.6.0 moved to 2.0 and dropped the 1.x shims, so a 0.5.x daemon and a 0.6.x extension never connect.
+export const BSK_PROTOCOL_VERSION = "2.0";
 const RELEASE_TAG = `cli-v${BSK_CLI_VERSION}`;
 const INSTALL_SH = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.sh`;
 const INSTALL_PS1 = `https://raw.githubusercontent.com/Tencent/BrowserSkill/${RELEASE_TAG}/install.ps1`;
@@ -141,6 +144,28 @@ export async function installBskCli({
     stderr: result.stderr,
     restoredRcFiles,
   };
+}
+
+// "bsk 0.5.0" or "0.6.0-rc.1" -> [0, 5, 0]; a value with no numeric x.y.z is unknown.
+export function parseBskVersion(raw: unknown): [number, number, number] | null {
+  if (typeof raw !== "string") return null;
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(raw);
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+// True only for a known version older than the pin: an unknown one is left alone rather than reinstalled.
+export function isBelowPinnedCli(raw: unknown, pinned: string = BSK_CLI_VERSION): boolean {
+  const have = parseBskVersion(raw);
+  const want = parseBskVersion(pinned);
+  if (!have || !want) return false;
+  for (let i = 0; i < 3; i += 1) if (have[i] !== want[i]) return (have[i] ?? 0) < (want[i] ?? 0);
+  return false;
+}
+
+export function protocolMajor(raw: unknown): number | null {
+  if (typeof raw !== "string") return null;
+  const match = /^(\d+)\./.exec(raw);
+  return match ? Number(match[1]) : null;
 }
 
 export function cliVersionDefault(bskBin: string): Promise<string | null> {

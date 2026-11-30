@@ -263,7 +263,7 @@ test("screenshot returns the viewport PNG inline and reassembles full-page captu
 // socket path), so it is importable from the package entry and connectBrowserSkill drives the daemon through it alone.
 test("connectBrowserSkill starts a session on the daemon and hands back a live BskSession", async () => {
   const client = stubClient({
-    "system.status": { browsers: [{ instance_id: "inst-1" }], daemon_version: "0.3.0", protocol_version: "1.3" },
+    "system.status": { browsers: [{ instance_id: "inst-1" }], daemon_version: "0.3.0", protocol_version: "2.0" },
     "session.start": { session_id: "wxyz", browser_instance_id: "inst-1", agent_window_id: 42 },
   });
   const transport: BskClient = client;
@@ -285,7 +285,7 @@ test("connectBrowserSkill starts a session on the daemon and hands back a live B
   assert.equal(session.sessionId, "wxyz");
   assert.equal(session.browserInstanceId, "inst-1");
   assert.equal(session.agentWindowId, 42);
-  const status = client.calls.find((c) => c.method === "system.status");
+  const status = client.calls.filter((c) => c.method === "system.status").at(-1);
   assert.deepEqual(status?.params, { wait_for_browser_ms: 15_000 });
 });
 
@@ -295,7 +295,7 @@ test("connectBrowserSkill with two browsers online names each instance and the o
     { instance_id: "e6a714a1", browser_name: "chrome", browser_version: "156", label: "Home", session_count: 0 },
   ];
   const client = stubClient({
-    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "1.3" },
+    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "2.0" },
     "session.start": new BskRpcError(
       "multiple_browsers_online",
       "more than one browser is online — pass --browser <id-or-label>",
@@ -321,7 +321,7 @@ test("connectBrowserSkill still names the online browsers when the daemon's erro
     { instance_id: "e6a714a1", browser_name: "chrome", browser_version: "156", connected_at_ms: 1e20 },
   ];
   const client = stubClient({
-    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "1.3" },
+    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "2.0" },
     "session.start": new BskRpcError(
       "multiple_browsers_online",
       "more than one browser is online — pass --browser <id-or-label>",
@@ -344,7 +344,7 @@ test("connectBrowserSkill keeps multiple_browsers_online when a browser entry ha
     { instance_id: broken, browser_name: "chrome", label: "Home" },
   ];
   const client = stubClient({
-    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "1.3" },
+    "system.status": { browsers, daemon_version: "0.3.3", protocol_version: "2.0" },
     "session.start": new BskRpcError("multiple_browsers_online", "more than one browser is online", { browsers }),
   });
   await assert.rejects(connectBrowserSkill({ client, name: "smoke", waitForBrowserMs: 10 }), (err) => {
@@ -403,7 +403,7 @@ test("connectBrowserSkill keeps extension_outdated when the 0.4.0 entry has obje
 });
 
 test("connectBrowserSkill refuses to continue when no browser is attached instead of falling back", async () => {
-  const client = stubClient({ "system.status": { browsers: [], daemon_version: "0.3.0", protocol_version: "1.3" } });
+  const client = stubClient({ "system.status": { browsers: [], daemon_version: "0.3.0", protocol_version: "2.0" } });
   await assert.rejects(connectBrowserSkill({ client, waitForBrowserMs: 10 }), (err) => {
     assert.equal(field(err, "code"), "no_browser_connected");
     assert.match(String(field(err, "message")), /extension/i);

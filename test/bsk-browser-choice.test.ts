@@ -221,7 +221,7 @@ async function withDaemon<T>(fn: (client: BskIpcClient) => Promise<T>) {
   const daemon = await startFakeBskDaemon({
     handlers: {
       "system.status": () => ({
-        result: { daemon_version: "0.3.0-fake", protocol_version: "1.3", browsers: [], sessions: [] },
+        result: { daemon_version: "0.3.0-fake", protocol_version: "2.0", browsers: [], sessions: [] },
       }),
     },
   });
@@ -243,7 +243,7 @@ test("bskOnboard registers the extension only in the browser the user uses and n
         home,
         client,
         bskBin: "/fake/bsk",
-        cliVersion: async () => "bsk 0.3.0",
+        cliVersion: async () => "bsk 0.6.0",
         exists: homeOnly(home),
         now: NOW,
         signals: {
@@ -278,7 +278,7 @@ test("bskOnboard writes nothing and asks when the signals do not single out a br
         home,
         client,
         bskBin: "/fake/bsk",
-        cliVersion: async () => "bsk 0.3.0",
+        cliVersion: async () => "bsk 0.6.0",
         exists: homeOnly(home),
         now: NOW,
         signals: { defaultBrowser: "com.apple.safari", running: [], lastUsed: { chrome: NOW - DAY, brave: NOW - DAY } },
@@ -307,7 +307,7 @@ test("bskOnboard honours an explicit browser and hands store-only browsers their
         home,
         client,
         bskBin: "/fake/bsk",
-        cliVersion: async () => "bsk 0.3.0",
+        cliVersion: async () => "bsk 0.6.0",
         exists: homeOnly(home),
         now: NOW,
         browser: "opera",
@@ -339,7 +339,7 @@ test("bskDoctor reports the identified browser and registrations an older onboar
         home,
         client,
         bskBin: "/fake/bsk",
-        cliVersion: async () => "bsk 0.3.0",
+        cliVersion: async () => "bsk 0.6.0",
         exists: homeOnly(home),
         now: NOW,
         env: { OMOWRIGHT_BROWSER: "aside" },
@@ -368,7 +368,7 @@ test("the one browser whose extension is connected wins over a default browser t
   const daemon = await startFakeBskDaemon({
     handlers: {
       "system.status": () => ({
-        result: { daemon_version: "0.4.1-fake", protocol_version: "1.8", browsers: connected, sessions: [] },
+        result: { daemon_version: "0.4.1-fake", protocol_version: "2.0", browsers: connected, sessions: [] },
       }),
     },
   });
@@ -404,7 +404,7 @@ test("a Chromium fork whose extension reports itself as chrome is not taken for 
   const daemon = await startFakeBskDaemon({
     handlers: {
       "system.status": () => ({
-        result: { daemon_version: "0.4.1-fake", protocol_version: "1.8", browsers: connected, sessions: [] },
+        result: { daemon_version: "0.4.1-fake", protocol_version: "2.0", browsers: connected, sessions: [] },
       }),
     },
   });

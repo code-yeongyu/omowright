@@ -18,6 +18,8 @@ import type { Identification, IdentifySignals } from "./identify-browser.ts";
 import type { CatalogBrowser, Exists } from "./browsers.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { cliVersionDefault, installBskCli } from "./install-cli.ts";
+import { behindPin, UPGRADE_STEP, upgradeBskCli, warnNotice } from "./cli-upgrade.ts";
+import type { CliUpgrade, Notice, UpgradeCli } from "./cli-upgrade.ts";
 import { listOrEmpty } from "./reply-fields.ts";
 
 type CliVersion = (bskBin: string) => Promise<string | null>;
@@ -97,11 +99,14 @@ export interface BskOnboardOptions extends BskDoctorOptions {
   installCli?: InstallCli;
   onHumanStep?: (event: HumanStepEvent) => void;
   waitTotalMs?: number;
+  upgradeCli?: UpgradeCli;
+  onNotice?: Notice;
 }
 
 export interface BskOnboardReport {
   cli: CliReport;
   install: InstallOutcome | null;
+  upgrade: CliUpgrade | null;
   daemon: DaemonReport;
   browsers: RegisteredBrowser[];
   primary: RegisteredBrowser | null;
@@ -257,6 +262,7 @@ function nextStepFor({
   identification,
   primary: chosen,
 }: NextStepInput): string | null {
+  if (behindPin(cli.version, daemon.protocolVersion)) return UPGRADE_STEP;
   if (browsersConnected.length > 0)
     return browsersConnected.every(isTabGroupingExtension) ? TAB_GROUPING_EXTENSION_STEP : null;
   if (!cli.installed) return "Install the bsk CLI (bskOnboard() runs the official installer).";
@@ -307,7 +313,7 @@ export async function bskDoctor({
     identification,
     browsersConnected,
     outdatedExtensions,
-    ready: browsersConnected.length > outdatedExtensions.length,
+    ready: browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion),
   };
   report.nextStep = nextStepFor(report);
   return report;
@@ -330,6 +336,8 @@ export async function bskOnboard({
   signals,
   probeSignals = probeBrowserSignals,
   now = Date.now(),
+  upgradeCli,
+  onNotice = warnNotice,
 }: BskOnboardOptions = {}): Promise<BskOnboardReport> {
   let cli = await cliReport({ bskBin, env, cliVersion });
   let install: InstallOutcome | null = null;
@@ -338,7 +346,24 @@ export async function bskOnboard({
     cli = install.installed ? await cliReport({ bskBin: install.bskBin, env, cliVersion }) : cli;
   }
   const ipc = client ?? new BskIpcClient({ env, bskBin: cli.bskBin ?? undefined, autoStart: true });
+  // An install this onboarding owns is moved to the pin: the CLI first, then a daemon still on an older protocol.
+  const toPin =
+    upgradeCli ??
+    (client
+      ? undefined
+      : () => upgradeBskCli({ env, bskBin: cli.bskBin ?? undefined, platform, installCli, cliVersion }));
+  let upgrade: CliUpgrade | null = null;
+  const moveToPin = async (run: UpgradeCli) => {
+    upgrade = await run();
+    onNotice(upgrade.notice);
+    cli = await cliReport({ bskBin: cli.bskBin, env, cliVersion });
+  };
+  if (toPin && cli.installed && behindPin(cli.version, null)) await moveToPin(toPin);
   let daemon = await daemonReport(ipc, 0);
+  if (toPin && !upgrade && behindPin(null, daemon.protocolVersion)) {
+    await moveToPin(toPin);
+    daemon = await daemonReport(ipc, 0);
+  }
   let browsersConnected = listOrEmpty(daemon.browsers, "system.status browsers");
   const { browsers, identification, primary } = await identify({
     platform,
@@ -382,7 +407,8 @@ export async function bskOnboard({
   daemon = { ...daemon, browsers: browsersConnected };
   // An installed 0.4.0 extension needs the user to update it, not another registration: see bskDoctor.
   const outdatedExtensions = browsersConnected.filter(isTabGroupingExtension);
-  const ready = browsersConnected.length > outdatedExtensions.length;
+  const ready =
+    browsersConnected.length > outdatedExtensions.length && !behindPin(cli.version, daemon.protocolVersion);
   if (!ready && outdatedExtensions.length > 0) {
     humanStep = TAB_GROUPING_EXTENSION_STEP;
     onHumanStep({
@@ -398,6 +424,7 @@ export async function bskOnboard({
   return {
     cli,
     install,
+    upgrade,
     daemon,
     browsers,
     primary: primary ?? null,
