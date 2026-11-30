@@ -22,7 +22,7 @@ for (const [installed, reinstalls] of [
 ] as const) {
   test(`upgradeBskCli with ${installed ?? "no CLI"} ${reinstalls ? "installs the pin" : "keeps the CLI"} and stops the old daemon`, async () => {
     const installs: Array<string | undefined> = [];
-    const stops: string[] = [];
+    const stops: Array<string | undefined> = [];
     let current: string | null = installed;
     const result = await upgradeBskCli({
       env: { HOME: tmpdir() },
