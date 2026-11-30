@@ -9,7 +9,10 @@ export {
   connectPipe,
   PipeCdpClient,
 } from "./pipe.ts";
+export type { PipeLink } from "./pipe.ts";
 export { connectNamed, listInstances } from "./instances.ts";
+export { connectDoriterm } from "./doriterm.ts";
+export type { ConnectDoritermOptions, DoritermBrowserApi, DoritermStream } from "./doriterm.ts";
 export {
   RunningBrowserError,
   connectRunningBrowser,
