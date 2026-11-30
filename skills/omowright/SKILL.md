@@ -45,6 +45,27 @@ when it needs the user's sessions (the default includes it), with only
 under its name (`{ cloak: { profileDir } }`). The handle type follows
 `engine`, so branch on it.
 
+**A signed-in browser on another machine** goes ahead of all of this with
+`remotes`: each entry is `{ engine: "aside" | "bsk", where, connect }`, tried
+in the given order before the local engines. omowright ships no transport;
+`connect` reaches that machine however you can and returns the engine's handle
+(for bsk, `connectBrowserSkill({ client })` with a relaying client; for Aside,
+an object with `AsideSession`'s `run`, `runWithLogs`, `open`, `snapshot`,
+`close`). Remotes are verified like local engines, `allow` filters them by
+engine, and every attempt plus the result carry `where`.
+
+```js
+// given: myAsideRelay, myBskRelay (your own transports to that machine)
+const { connectBrowser, connectBrowserSkill } = await import("omowright");
+const { engine, where, handle, closeAll } = await connectBrowser({
+  allow: ["aside", "ego", "bsk"],
+  remotes: [
+    { engine: "aside", where: "laptop", connect: () => myAsideRelay("laptop") },
+    { engine: "bsk", where: "laptop", connect: () => connectBrowserSkill({ client: myBskRelay("laptop") }) },
+  ],
+});
+```
+
 ## Core loop (Page API: Ego Lite and CloakBrowser)
 
 ```js
