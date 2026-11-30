@@ -126,6 +126,7 @@ export async function refuseNewerProtocol(client: BskClient): Promise<unknown> {
 }
 
 export interface FollowOptions {
+  daemonProtocol: unknown;
   bskHome: string;
   upgrade?: UpgradeCli | undefined;
   onNotice?: Notice | undefined;
@@ -136,9 +137,8 @@ export interface FollowOptions {
 // when there is one; `upgrade` absent (a caller's transport, BSK_AUTO_START=0) gets the remedy instead.
 export async function followRefusedExtension(
   client: BskClient,
-  { bskHome, upgrade, onNotice = warnNotice, now = Date.now() }: FollowOptions,
+  { daemonProtocol, bskHome, upgrade, onNotice = warnNotice, now = Date.now() }: FollowOptions,
 ): Promise<CliUpgrade | null> {
-  const daemonProtocol = await protocolOf(client);
   const refused = refusedPeer(bskHome, daemonProtocol, now);
   if (refused === null) return null;
   const major = protocolMajor(refused.peer);

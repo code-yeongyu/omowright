@@ -163,9 +163,9 @@ export async function connectBrowserSkill({
     if (!upgrade && autoStart !== false && (env ?? process.env)["BSK_AUTO_START"] !== "0")
       upgrade = (version) => upgradeBskCli({ version, env: env ?? process.env, bskHome: own.home, bskBin });
   }
-  await refuseNewerProtocol(ipc);
+  const daemonProtocol = await refuseNewerProtocol(ipc);
   let browsers = await listBrowsers(ipc, { waitForBrowserMs });
-  if (browsers.length === 0 && (await followRefusedExtension(ipc, { bskHome, upgrade, onNotice })))
+  if (browsers.length === 0 && (await followRefusedExtension(ipc, { daemonProtocol, bskHome, upgrade, onNotice })))
     browsers = await listBrowsers(ipc, { waitForBrowserMs });
   if (browsers.length === 0) {
     throw new BskRpcError(

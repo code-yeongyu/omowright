@@ -362,6 +362,7 @@ export async function bskOnboard({
   let daemon = await daemonReport(ipc, 0);
   if (daemon.running && listOrEmpty(daemon.browsers, "system.status browsers").length === 0) {
     upgrade = await followRefusedExtension(ipc, {
+      daemonProtocol: daemon.protocolVersion,
       bskHome: resolveBskHome({ ...env, HOME: home }),
       upgrade: move,
       onNotice,
