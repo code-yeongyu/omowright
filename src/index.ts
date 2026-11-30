@@ -99,3 +99,4 @@ export { identifyBrowser } from "./bsk/identify-browser.ts";
 export { installBskCli } from "./bsk/install-cli.ts";
 export { bskDoctor, bskOnboard } from "./bsk/onboard.ts";
 export { ENGINE_ORDER, NoBrowserEngineError, connectBrowser } from "./engines.ts";
+export type { RemoteAsideHandle, RemoteEngine } from "./remote-engines.ts";

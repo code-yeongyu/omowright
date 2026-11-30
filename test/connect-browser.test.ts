@@ -10,7 +10,9 @@ import {
   BskSession,
   ENGINE_ORDER,
   NoBrowserEngineError,
+  connectAside,
   connectBrowser,
+  connectBrowserSkill,
 } from "../src/index.ts";
 import { stubClient } from "./fixtures/bsk-stub-client.ts";
 
@@ -207,4 +209,108 @@ test("crossCheck attaches the remaining allowed engines, keeps every failure's r
     handle.run("return 1"),
     (error: unknown) => error instanceof AsideReplError && error.code === "repl_closed",
   );
+});
+
+// remotes (#400): a browser on another machine, reached through a caller-supplied connect, is tried before every
+// local engine and verified the same way; each attempt and the result name where it ran.
+test("a remote connects ahead of a working local engine, verified and named by where", async () => {
+  const result = await connectBrowser({
+    remotes: [
+      {
+        engine: "aside",
+        where: "browser-host",
+        connect: () => connectAside({ asideCommand: [process.execPath, FAKE_ASIDE] }),
+      },
+    ],
+    aside: { asideCommand: [process.execPath, FAKE_ASIDE] },
+  });
+  try {
+    assert.equal(result.engine, "aside");
+    assert.equal(result.where, "browser-host");
+    assert.deepEqual(
+      result.attempts.map((a) => [a.engine, a.where, a.ok]),
+      [
+        ["aside", "browser-host", true],
+        ["aside", undefined, false],
+        ["ego", undefined, false],
+        ["bsk", undefined, false],
+        ["cloak", undefined, false],
+      ],
+    );
+    assert.equal(result.attempts[0]?.verified, "aside repl evaluated a probe call on browser-host");
+    assert.equal(result.attempts[1]?.reason, "not tried: aside connected first");
+  } finally {
+    await result.closeAll();
+  }
+});
+
+// A remote that fails keeps its reason and where, and the local order still runs; allow filters remotes by engine,
+// so an excluded engine's remote is never connected.
+test("failing remotes fall through to the local order, and allow keeps an excluded remote from connecting", async () => {
+  let excludedConnects = 0;
+  const home = mkdtempSync(path.join(tmpdir(), "omow-remote-"));
+  const result = await connectBrowser({
+    allow: ["aside", "bsk"],
+    remotes: [
+      {
+        engine: "aside",
+        where: "browser-host",
+        connect: () => Promise.reject(new AsideReplError("aside_not_ready", "sign the CLI in")),
+      },
+      {
+        engine: "bsk",
+        where: "browser-host",
+        connect: () =>
+          connectBrowserSkill({ client: stubClient({ "system.status": { browsers: [] } }), waitForBrowserMs: 0 }),
+      },
+    ],
+    aside: { home, env: { PATH: "" } },
+    bsk: { client: bskWithBrowser() },
+  });
+  try {
+    assert.equal(result.engine, "bsk");
+    assert.equal(result.where, undefined);
+    assert.ok(result.handle instanceof BskSession);
+    assert.deepEqual(
+      result.attempts.map((a) => [a.engine, a.where, a.ok]),
+      [
+        ["aside", "browser-host", false],
+        ["bsk", "browser-host", false],
+        ["aside", undefined, false],
+        ["ego", undefined, false],
+        ["bsk", undefined, true],
+        ["cloak", undefined, false],
+      ],
+    );
+    assert.equal(result.attempts[0]?.reason, "aside_not_ready: sign the CLI in");
+    assert.match(result.attempts[1]?.reason ?? "", /no_browser_connected/);
+  } finally {
+    await result.closeAll();
+    rmSync(home, { recursive: true, force: true });
+  }
+  const blocked = await connectBrowser({
+    allow: ["bsk"],
+    remotes: [
+      {
+        engine: "aside",
+        where: "browser-host",
+        connect: () => {
+          excludedConnects += 1;
+          return Promise.reject(new Error("must not run"));
+        },
+      },
+    ],
+    bsk: { client: bskWithBrowser() },
+  });
+  try {
+    assert.equal(excludedConnects, 0);
+    assert.deepEqual(blocked.attempts[0], {
+      engine: "aside",
+      where: "browser-host",
+      ok: false,
+      reason: "not allowed by the caller",
+    });
+  } finally {
+    await blocked.closeAll();
+  }
 });
