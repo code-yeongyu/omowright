@@ -19,12 +19,15 @@ export interface AsideCliProbeOptions {
   timeoutMs: number;
 }
 
-interface CliCapture {
+// `out` is the output of a run that exited 0; `text` is whatever was printed, on any outcome.
+export interface CliCapture {
   out: string | null;
+  text: string;
+  code: number | null;
   timedOut: boolean;
 }
 
-function captureCli({
+export function captureCli({
   spawn,
   command,
   args,
@@ -37,13 +40,13 @@ function captureCli({
     try {
       child = spawn(bin, [...lead, ...args], { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch {
-      resolve({ out: null, timedOut: false });
+      resolve({ out: null, text: "", code: null, timedOut: false });
       return;
     }
     let out = "";
     const timer = setTimeout(() => {
       child.kill();
-      resolve({ out: null, timedOut: true });
+      resolve({ out: null, text: out, code: null, timedOut: true });
     }, timeoutMs);
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk) => {
@@ -55,11 +58,11 @@ function captureCli({
     });
     child.once("error", () => {
       clearTimeout(timer);
-      resolve({ out: null, timedOut: false });
+      resolve({ out: null, text: out, code: null, timedOut: false });
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      resolve({ out: code === 0 ? out : null, timedOut: false });
+      resolve({ out: code === 0 ? out : null, text: out, code, timedOut: false });
     });
   });
 }

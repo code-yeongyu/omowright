@@ -31,6 +31,9 @@ const { engine, handle, attempts } = await connectBrowser({ allow: ["aside", "eg
 check that proved it attached) or the `reason` it did not (often one step only
 the user can take, such as `aside login`); engines after the primary read
 `not tried` when allowed, or `not allowed by the caller` when excluded from `allow`.
+Aside connects only on the newest Aside CLI: an outdated one is updated first
+(`aside update --yes`), and a failed update is the aside attempt's reason
+(`aside_update_failed`), never a silent skip (`references/aside.md`).
 `crossCheck: true` also attaches the other allowed engines, returned
 in `crossCheck` and listed in `attached`. Each is a SECOND BROWSER (a BrowserSkill
 tab has no CDP endpoint): compare results through it, act through `handle`, and

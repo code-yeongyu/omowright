@@ -70,6 +70,12 @@ export interface ConnectAsideOptions {
   host?: string;
   asideCommand?: AsideCommand;
   autoSetup?: boolean;
+  /** Update an outdated Aside CLI (`aside update --yes`) before connecting; default true. */
+  updateCli?: boolean;
+  /** Budget for `aside guide`, which reports a newer release; default 15 s. */
+  updateCheckTimeoutMs?: number;
+  /** Budget for `aside update --yes`; default 120 s. */
+  updateTimeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   home?: string;
   startTimeoutMs?: number;
