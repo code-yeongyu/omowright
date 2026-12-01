@@ -88,9 +88,12 @@ async function fieldValue(page: PipePage, id: string) {
   return await page.evaluate<string>(`document.getElementById(${JSON.stringify(id)}).value`);
 }
 
+// This test runs first, so it pays the cold chrome-headless-shell start (~5 s on windows-latest, past the
+// default per-test limit; run 46604374365 timed out at 5027 ms in Target.createTarget). The launch is the one
+// boundary with an explicit timeout, the allowance sensitive-redaction.test.ts grants its first test.
 test(
   "fills the field with the resolved value, asked for the field's own origin, and answers only { filled, origin }",
-  { skip },
+  { skip, timeout: 30_000 },
   async () => {
     installHook(() => ({ ok: true, value: SECRET }));
     const { page, origin } = await openForm();
