@@ -464,6 +464,7 @@ rendering such a secret.
 caller never holds (a mailed one-time code, a vault item) into one field:
 
 ```js
+// given: page
 await page.fillSecret("#otp", { ref: "typevault://mail-otp/<id>" })
 // -> { filled: true, origin: "https://accounts.example.com" }
 // -> { filled: false, code: "no_resolver" | "not_a_field" | "not_found" | "origin_mismatch"
