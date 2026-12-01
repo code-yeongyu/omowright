@@ -458,6 +458,38 @@ recording, or the new document after a navigation, is blanked only from the fram
 first appears, so that one frame can show it. Stop the recording before navigating to or
 rendering such a secret.
 
+## Fill by secret reference (fillSecret)
+
+`page.fillSecret(selector, { ref })` and `locator.fillSecret({ ref })` type a secret the
+caller never holds (a mailed one-time code, a vault item) into one field:
+
+```js
+await page.fillSecret("#otp", { ref: "typevault://mail-otp/<id>" })
+// -> { filled: true, origin: "https://accounts.example.com" }
+// -> { filled: false, code: "no_resolver" | "not_a_field" | "not_found" | "origin_mismatch"
+//      | "unverified_sender" | "not_allowed" | "unavailable" }
+```
+
+The value comes from the resolver the host installs on the realm under
+`SECRET_RESOLVER_HOOK` (`Symbol.for("omowright/secret-resolver/v1")`), a function
+`({ ref, origin }) => Promise<{ ok: true, value } | { ok: false, code }>`; an agent runtime
+(senpi's eval kernel) installs it. Without one the answer is `no_resolver`. In order:
+
+1. The target (a label follows to its field, like `fill`) must be one enabled, writable
+   text `<input>` or `<textarea>`; anything else is `not_a_field`, decided before the
+   reference is resolved, so a one-shot reference is never spent on a bad target.
+2. The origin is the field's own frame as the browser reports it (`URL.origin`, after
+   redirects; a field in a cross-origin iframe resolves for the iframe's origin). The
+   caller cannot pass one.
+3. The resolver is asked last. A refusal comes back as its code and the field is left
+   untouched; a resolver that throws or answers any other shape is `unavailable`.
+4. The field is sealed (`data-sensitive="omowright-fill-secret"`) before the value enters
+   it, so every read and capture above shows the placeholder or a blank box from then on.
+
+The value is never in the answer or in an error a failed fill raises. `page.evaluate` with
+your own JS still reads the field's DOM value; keeping that out of a transcript is the
+host's job (senpi scrubs a resolved value from every later output of the session).
+
 The BSK daemon path (`session.screenshot()`) is the one capture omowright does not
 control: the daemon's `screenshot` tool is a cooperation-exempt read, while `evaluate` —
 the only way to inject the blanking style into the remote page — is a gated action that
