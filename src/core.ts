@@ -47,6 +47,13 @@ import {
 } from "./page-setup.ts";
 import { readProperty } from "./read-property.ts";
 import { redactValue } from "./redact-value.ts";
+import {
+  FILL_SECRET_SEAL,
+  type FillSecretOptions,
+  type FillSecretResult,
+  fillSecretRef,
+  resolveSecret,
+} from "./fill-secret.ts";
 import { holdSensitiveBlanking, type SensitiveBlankHold, withSensitiveBlanking } from "./sensitive-blank.ts";
 import type { DialogOpeningParams, DialogPolicy } from "./dialog-policy.ts";
 import type { ConsoleApiCalledEvent } from "./console-events.ts";
@@ -3341,6 +3348,43 @@ async function fillElement(xn: OmOPage, jn: ElementTarget, Vn: string) {
     if ((await Yn()) !== Jn.expectedValue) throw Error(`Fill did not set the expected value`);
   }
 }
+// #411: the frame the field lives in, as the browser reports it; a caller never names the origin.
+async function frameOriginOf(xn: OmOPage, jn: ElementTarget): Promise<string | undefined> {
+  let { frameTree: Vn } = await xn.cdp.send(`Page.getFrameTree`, void 0, await resolveActionSessionId(xn, jn)),
+    qn = (tree: CdpFrameTree): CdpFrameTree | undefined =>
+      jn.frameId === void 0 || tree.frame.id === jn.frameId
+        ? tree
+        : tree.childFrames?.map(qn).find((found) => found !== void 0);
+  let Jn = qn(Vn)?.frame.url;
+  return Jn === void 0 ? void 0 : new URL(Jn).origin;
+}
+const FILL_SECRET_FIELD = `function(seal) {
+  const target = globalThis.__omowright?.retarget(this, 'follow-label');
+  if (!target || target.disabled || target.readOnly) return false;
+  const tagName = target.tagName.toUpperCase();
+  const textual = tagName === 'TEXTAREA' || (tagName === 'INPUT' &&
+    !['hidden', 'checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'range', 'color', 'date',
+      'datetime-local', 'month', 'time', 'week'].includes(String(target.type || '').toLowerCase()));
+  if (textual && seal) target.setAttribute('data-sensitive', seal);
+  return textual;
+}`;
+// #411: the target is checked before the one-shot reference is resolved, and resolving is the last
+// step before typing. The field is sealed before the value enters it, so no omowright read or
+// capture ever shows it, and a resolver refusal leaves the field untouched.
+async function fillSecretElement(xn: OmOPage, jn: ElementTarget, Vn: string): Promise<FillSecretResult> {
+  if (!(await callOnElementSync<boolean>(xn, jn, FILL_SECRET_FIELD, ``))) return { filled: !1, code: `not_a_field` };
+  let qn = await frameOriginOf(xn, jn);
+  if (qn === void 0) return { filled: !1, code: `unavailable` };
+  let Jn = await resolveSecret({ ref: Vn, origin: qn });
+  if (!Jn.ok) return { filled: !1, code: Jn.code };
+  try {
+    await callOnElementSync<boolean>(xn, jn, FILL_SECRET_FIELD, FILL_SECRET_SEAL);
+    await fillElement(xn, jn, Jn.value);
+  } catch (Yn) {
+    throw redactValue(Yn, Jn.value);
+  }
+  return { filled: !0, origin: qn };
+}
 export type SelectOptionValue = string | { value?: string; label?: string; index?: number };
 async function selectOptionElement(xn: OmOPage, jn: ElementTarget, Vn: SelectOptionValue | SelectOptionValue[]) {
   // #379: the selected values are output too; a sealed option, or any option in a sealed frame,
@@ -4205,6 +4249,10 @@ function createLocatorClass() {
       } catch (jn) {
         throw redactValue(jn, xn);
       }
+    }
+    async fillSecret(xn: FillSecretOptions): Promise<FillSecretResult> {
+      let jn = fillSecretRef(xn);
+      return await fillSecretElement(this.#e, await this.#r(), jn);
     }
     async selectOption(xn: SelectOptionValue | SelectOptionValue[]) {
       let jn = await this.#r();
@@ -7201,6 +7249,9 @@ function createOmOPageClass() {
     }
     async fill(xn: string, jn: string) {
       await this.locator(xn).fill(jn);
+    }
+    async fillSecret(xn: string, jn: FillSecretOptions): Promise<FillSecretResult> {
+      return await this.locator(xn).fillSecret(jn);
     }
     async $(xn: string) {
       return (

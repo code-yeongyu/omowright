@@ -44,6 +44,9 @@
   "test/events.integration.test.ts": {
     "omowright-testing/no-flake-masking": 1
   },
+  "test/fill-secret.test.ts": {
+    "omowright-testing/no-flake-masking": 1
+  },
   "test/getby-locators.test.ts": {
     "omowright-testing/no-flake-masking": 3
   },

@@ -20,6 +20,15 @@ export {
   readDevToolsActivePort,
 } from "./running-browser.ts";
 export { SharedConnectionError } from "./shared-connections.ts";
+export { SECRET_RESOLVER_HOOK } from "./fill-secret.ts";
+export type {
+  FillSecretCode,
+  FillSecretOptions,
+  FillSecretResult,
+  SecretResolveRequest,
+  SecretResolverCode,
+  SecretResolverHook,
+} from "./fill-secret.ts";
 export {
   buildCloakBrowserArgs,
   connectCloakProfile,
