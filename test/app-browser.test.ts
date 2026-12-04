@@ -5,13 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import {
-  WEB_SCHEMES,
-  appBrowserPrerequisites,
-  blockExternalApps,
-  detectBrowsers,
-  launchAppBrowser,
-} from "../src/index.ts";
+import { WEB_SCHEMES, appBrowserPrerequisites, blockExternalApps, launchAppBrowser } from "../src/index.ts";
 
 const skip = !process.env["SHELL_BIN"] && "SHELL_BIN is required";
 
@@ -65,12 +59,12 @@ test("a headless app browser keeps its profile under dir", { skip }, async (t) =
   assert.equal(await app.page.title(), "ok");
 });
 
-// chrome-headless-shell ignores profile policies, so the block is proven on an installed full browser.
-const FULL_BIN = detectBrowsers()[0]?.binary ?? undefined;
+// chrome-headless-shell ignores profile policies, so the block is proven on a full browser named by FULL_BROWSER_BIN.
+const FULL_BIN = process.env["FULL_BROWSER_BIN"] || undefined;
 
 test(
   "the profile policy blocks non-web schemes in a full browser",
-  { skip: !FULL_BIN && "needs an installed Chrome-family browser" },
+  { skip: !FULL_BIN && "FULL_BROWSER_BIN is required" },
   async (t) => {
     const dir = tempDir(t);
     const app = await launchAppBrowser({ dir, browserPath: FULL_BIN, headless: true });
@@ -98,7 +92,7 @@ const HEADED_BIN = xvfb ? FULL_BIN : undefined;
 test(
   "a headed app browser on a display-less Linux host draws on a private virtual display",
   {
-    skip: (!xvfb || !HEADED_BIN) && "needs Linux with Xvfb, xauth and an installed Chrome-family browser",
+    skip: (!xvfb || !HEADED_BIN) && "needs Linux with Xvfb, xauth and FULL_BROWSER_BIN",
   },
   async (t) => {
     const dir = tempDir(t);
