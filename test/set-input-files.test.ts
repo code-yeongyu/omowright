@@ -15,11 +15,16 @@ const READ_FILES = `Promise.all([...document.getElementById("f").files].map(asyn
 let root = "";
 let app: AppBrowser | undefined;
 
-before(async () => {
-  if (skip) return;
-  root = await mkdtemp(path.join(tmpdir(), "omowright-upload-"));
-  app = await launchAppBrowser({ dir: root, browserPath: process.env["SHELL_BIN"], headless: true, url: FORM });
-});
+// The launch pays the cold chrome-headless-shell start (past the default per-test limit on windows-latest, run
+// 47364049568), the same allowance fill-secret.test.ts grants its first launch.
+before(
+  async () => {
+    if (skip) return;
+    root = await mkdtemp(path.join(tmpdir(), "omowright-upload-"));
+    app = await launchAppBrowser({ dir: root, browserPath: process.env["SHELL_BIN"], headless: true, url: FORM });
+  },
+  { timeout: 30_000 },
+);
 after(async () => {
   await app?.close();
   if (root) await rm(root, { recursive: true, force: true });

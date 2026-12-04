@@ -49,7 +49,9 @@ test("appBrowserPrerequisites names a missing Linux display only for a headed br
   assert.deepEqual(appBrowserPrerequisites({ ...bare, platform: "win32" }), []);
 });
 
-test("a headless app browser keeps its profile under dir", { skip }, async (t) => {
+// The launch pays the cold chrome-headless-shell start (past the default per-test limit on windows-latest, run
+// 47364049568), the same allowance fill-secret.test.ts grants its first launch.
+test("a headless app browser keeps its profile under dir", { skip, timeout: 30_000 }, async (t) => {
   const dir = tempDir(t);
   const app = await launchAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true });
   t.after(() => app.close());
