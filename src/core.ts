@@ -36,6 +36,7 @@ import { targetCreationCapability } from "./internal-capability.ts";
 import { Dialog, answerWithPolicy, dialogPolicyParams, normalizeDialogPolicy } from "./dialog-policy.ts";
 import { pageRoute, pageUnroute, pageUnrouteAll } from "./page-routes.ts";
 import { urlMatches } from "./url-match.ts";
+import { FileInputError, NOT_FILE_INPUT_MESSAGE, assertUploadableFile } from "./file-input.ts";
 import {
   addInitScript,
   exposeFunction,
@@ -2580,8 +2581,9 @@ export interface FilePayload {
   mimeType?: string | undefined;
   base64: string;
 }
+// An empty list goes through the in-page path: DOM.setFileInputFiles with no files leaves the old selection.
 function isFilePathList(files: string[] | FilePayload[]): files is string[] {
-  return files.length === 0 || typeof files[0] == `string`;
+  return typeof files[0] == `string`;
 }
 function startsWithFilePath(files: string[] | FileInputPayload[]): files is string[] {
   return typeof files[0] == `string`;
@@ -3840,8 +3842,8 @@ async function dispatchEventElement(xn: OmOPage, jn: ElementTarget, Vn: string, 
     qn,
   );
 }
-async function setInputFilesElement(xn: OmOPage, jn: ElementTarget, Vn: string[] | FilePayload[]) {
-  let qn = await callOnElementHandle(
+async function callOnFileInput(xn: OmOPage, jn: ElementTarget) {
+  return await callOnElementHandle(
     xn,
     jn,
     `function() {
@@ -3856,7 +3858,15 @@ async function setInputFilesElement(xn: OmOPage, jn: ElementTarget, Vn: string[]
       if (nearby) return nearby;
       throw new Error('Element is not an <input type="file">');
     }`,
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof Error && error.message.includes(NOT_FILE_INPUT_MESSAGE)) {
+      throw new FileInputError(`not_file_input`, NOT_FILE_INPUT_MESSAGE);
+    }
+    throw error;
+  });
+}
+async function setInputFilesElement(xn: OmOPage, jn: ElementTarget, Vn: string[] | FilePayload[]) {
+  let qn = await callOnFileInput(xn, jn);
   try {
     if (isFilePathList(Vn)) {
       let jn = await resolveActionSessionId(xn, qn);
@@ -4315,14 +4325,15 @@ function createLocatorClass() {
       }
       await this.uncheck();
     }
-    async setInputFiles(xn: string | string[] | FileInputPayload[] | null) {
+    async setInputFiles(files: string | string[] | FileInputPayload | FileInputPayload[] | null) {
       let jn = await this.#r();
+      let xn = files === null || typeof files == `string` || Array.isArray(files) ? files : [files];
       if (xn === null) {
         await setInputFilesElement(this.#e, jn, []);
         return;
       }
       if (typeof xn == `string`) {
-        let Vn = await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`);
+        let Vn = await assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`));
         await setInputFilesElement(this.#e, jn, [Vn]);
         return;
       }
@@ -4331,7 +4342,11 @@ function createLocatorClass() {
         return;
       }
       if (startsWithFilePath(xn)) {
-        let Vn = await Promise.all(xn.map((xn) => this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`)));
+        let Vn = await Promise.all(
+          xn.map(async (xn) =>
+            assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`)),
+          ),
+        );
         await setInputFilesElement(this.#e, jn, Vn);
         return;
       }
@@ -5548,7 +5563,7 @@ function createFileChooserClass() {
       return this.#n;
     }
     async setFiles(xn: string | string[] | FileInputPayload | FileInputPayload[]) {
-      await this.element().setInputFiles(Array.isArray(xn) || typeof xn == `string` ? xn : [xn]);
+      await this.element().setInputFiles(xn);
     }
   };
 }
