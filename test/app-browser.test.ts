@@ -54,11 +54,14 @@ test("appBrowserPrerequisites names a missing Linux display only for a headed br
 test("a headless app browser keeps its profile under dir", { skip, timeout: 30_000 }, async (t) => {
   const dir = tempDir(t);
   const app = await launchAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true });
-  t.after(() => app.close());
-  assert.equal(app.page.url(), "about:blank");
-  assert.ok(existsSync(path.join(dir, "profile", "Default", "Preferences")));
-  await app.page.goto("data:text/html,<title>ok</title>");
-  assert.equal(await app.page.title(), "ok");
+  try {
+    assert.equal(app.page.url(), "about:blank");
+    assert.ok(existsSync(path.join(dir, "profile", "Default", "Preferences")));
+    await app.page.goto("data:text/html,<title>ok</title>");
+    assert.equal(await app.page.title(), "ok");
+  } finally {
+    await app.close();
+  }
 });
 
 // chrome-headless-shell ignores profile policies, so the block is proven on a full browser named by FULL_BROWSER_BIN.
@@ -70,11 +73,14 @@ test(
   async (t) => {
     const dir = tempDir(t);
     const app = await launchAppBrowser({ dir, browserPath: FULL_BIN, headless: true });
-    t.after(() => app.close());
-    const blocked = pathToFileURL(path.join(dir, "profile", "Default", "Preferences")).href;
-    await assert.rejects(app.page.goto(blocked), /ERR_BLOCKED_BY_ADMINISTRATOR/);
-    await app.page.goto("data:text/html,<title>web</title>");
-    assert.equal(await app.page.title(), "web");
+    try {
+      const blocked = pathToFileURL(path.join(dir, "profile", "Default", "Preferences")).href;
+      await assert.rejects(app.page.goto(blocked), /ERR_BLOCKED_BY_ADMINISTRATOR/);
+      await app.page.goto("data:text/html,<title>web</title>");
+      assert.equal(await app.page.title(), "web");
+    } finally {
+      await app.close();
+    }
   },
 );
 

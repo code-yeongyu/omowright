@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -15,16 +15,6 @@ const READ_FILES = `Promise.all([...document.getElementById("f").files].map(asyn
 let root = "";
 let app: AppBrowser | undefined;
 
-// The launch pays the cold chrome-headless-shell start (past the default per-test limit on windows-latest, run
-// 47364049568), the same allowance fill-secret.test.ts grants its first launch.
-before(
-  async () => {
-    if (skip) return;
-    root = await mkdtemp(path.join(tmpdir(), "omowright-upload-"));
-    app = await launchAppBrowser({ dir: root, browserPath: process.env["SHELL_BIN"], headless: true, url: FORM });
-  },
-  { timeout: 30_000 },
-);
 after(async () => {
   await app?.close();
   if (root) await rm(root, { recursive: true, force: true });
@@ -35,17 +25,25 @@ const page = () => {
   return app.page;
 };
 
-test("local paths reach the input with their names and bytes, through its label too", { skip }, async () => {
-  const one = path.join(root, "one.txt");
-  const two = path.join(root, "two.txt");
-  await writeFile(one, "first");
-  await writeFile(two, "second");
-  await page().locator("#pick").setInputFiles([one, two]);
-  assert.deepEqual(await page().evaluate(READ_FILES), [
-    ["one.txt", "text/plain", "first"],
-    ["two.txt", "text/plain", "second"],
-  ]);
-});
+// The first test launches the browser, so it pays the cold chrome-headless-shell start (past the default per-test
+// limit on windows-latest, run 47364049568), the same allowance fill-secret.test.ts grants its first launch.
+test(
+  "local paths reach the input with their names and bytes, through its label too",
+  { skip, timeout: 30_000 },
+  async () => {
+    root = await mkdtemp(path.join(tmpdir(), "omowright-upload-"));
+    app = await launchAppBrowser({ dir: root, browserPath: process.env["SHELL_BIN"], headless: true, url: FORM });
+    const one = path.join(root, "one.txt");
+    const two = path.join(root, "two.txt");
+    await writeFile(one, "first");
+    await writeFile(two, "second");
+    await page().locator("#pick").setInputFiles([one, two]);
+    assert.deepEqual(await page().evaluate(READ_FILES), [
+      ["one.txt", "text/plain", "first"],
+      ["two.txt", "text/plain", "second"],
+    ]);
+  },
+);
 
 test("one in-memory payload is accepted without wrapping it in an array", { skip }, async () => {
   await page()
