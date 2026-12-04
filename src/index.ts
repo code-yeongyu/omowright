@@ -77,6 +77,14 @@ export {
   takeSnapshot,
   selectors,
 } from "./core.ts";
+export type { FileInputPayload } from "./core.ts";
+export { FileInputError } from "./file-input.ts";
+export type { FileInputErrorCode } from "./file-input.ts";
+export { NoBrowserError, appBrowserPrerequisites, launchAppBrowser } from "./app-browser.ts";
+export type { AppBrowser, AppBrowserOptions } from "./app-browser.ts";
+export { DisplayUnavailableError } from "./virtual-display.ts";
+export type { AppDisplay } from "./virtual-display.ts";
+export { WEB_SCHEMES, blockExternalApps } from "./external-apps.ts";
 export { normalizeDialogPolicy, resolveDialogAction } from "./dialog-policy.ts";
 export { DEVICE_PRESETS, emulate } from "./emulate.ts";
 export { reconcileFrames, snapshotWithFrames } from "./frames-snapshot.ts";

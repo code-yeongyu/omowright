@@ -1,0 +1,115 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  WEB_SCHEMES,
+  appBrowserPrerequisites,
+  blockExternalApps,
+  detectBrowsers,
+  launchAppBrowser,
+} from "../src/index.ts";
+
+const skip = !process.env["SHELL_BIN"] && "SHELL_BIN is required";
+
+function tempDir(t: { after(fn: () => void): void }): string {
+  const dir = mkdtempSync(path.join(tmpdir(), "omowright-app-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+const prefsOf = (profile: string): unknown =>
+  JSON.parse(readFileSync(path.join(profile, "Default", "Preferences"), "utf8"));
+
+// Profile contract: the block is merged into a used profile's Preferences and replaces unreadable ones.
+test("blockExternalApps keeps a profile's own preferences and replaces unreadable ones", (t) => {
+  const used = tempDir(t);
+  mkdirSync(path.join(used, "Default"));
+  writeFileSync(
+    path.join(used, "Default", "Preferences"),
+    JSON.stringify({ profile: { name: "kept" }, policy: { other: 1, url_allowlist: ["custom://*"] } }),
+  );
+  blockExternalApps(used);
+  assert.deepEqual(prefsOf(used), {
+    profile: { name: "kept" },
+    policy: { other: 1, url_blocklist: ["*"], url_allowlist: WEB_SCHEMES },
+  });
+
+  const broken = tempDir(t);
+  mkdirSync(path.join(broken, "Default"));
+  writeFileSync(path.join(broken, "Default", "Preferences"), "{not json");
+  blockExternalApps(broken);
+  assert.deepEqual(prefsOf(broken), { policy: { url_blocklist: ["*"], url_allowlist: WEB_SCHEMES } });
+});
+
+test("appBrowserPrerequisites names a missing Linux display only for a headed browser", () => {
+  const bare = { browserPath: "/opt/browser", platform: "linux" as const, env: { PATH: "" } };
+  assert.deepEqual(appBrowserPrerequisites(bare), [
+    "no DISPLAY or WAYLAND_DISPLAY is set; a virtual display needs Xvfb and xauth",
+  ]);
+  assert.deepEqual(appBrowserPrerequisites({ ...bare, headless: true }), []);
+  assert.deepEqual(appBrowserPrerequisites({ ...bare, env: { DISPLAY: ":0" } }), []);
+  assert.deepEqual(appBrowserPrerequisites({ ...bare, platform: "darwin" }), []);
+  assert.deepEqual(appBrowserPrerequisites({ ...bare, platform: "win32" }), []);
+});
+
+test("a headless app browser keeps its profile under dir", { skip }, async (t) => {
+  const dir = tempDir(t);
+  const app = await launchAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true });
+  t.after(() => app.close());
+  assert.equal(app.page.url(), "about:blank");
+  assert.ok(existsSync(path.join(dir, "profile", "Default", "Preferences")));
+  await app.page.goto("data:text/html,<title>ok</title>");
+  assert.equal(await app.page.title(), "ok");
+});
+
+// chrome-headless-shell ignores profile policies, so the block is proven on an installed full browser.
+const FULL_BIN = detectBrowsers()[0]?.binary ?? undefined;
+
+test(
+  "the profile policy blocks non-web schemes in a full browser",
+  { skip: !FULL_BIN && "needs an installed Chrome-family browser" },
+  async (t) => {
+    const dir = tempDir(t);
+    const app = await launchAppBrowser({ dir, browserPath: FULL_BIN, headless: true });
+    t.after(() => app.close());
+    const blocked = pathToFileURL(path.join(dir, "profile", "Default", "Preferences")).href;
+    await assert.rejects(app.page.goto(blocked), /ERR_BLOCKED_BY_ADMINISTRATOR/);
+    await app.page.goto("data:text/html,<title>web</title>");
+    assert.equal(await app.page.title(), "web");
+  },
+);
+
+const xvfb =
+  process.platform === "linux" &&
+  ["Xvfb", "xauth"].every((name) => {
+    try {
+      execFileSync("which", [name], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  });
+const HEADED_BIN = xvfb ? FULL_BIN : undefined;
+
+// Linux hosts without a display: a headed launch gets a private Xvfb, which close() stops.
+test(
+  "a headed app browser on a display-less Linux host draws on a private virtual display",
+  {
+    skip: (!xvfb || !HEADED_BIN) && "needs Linux with Xvfb, xauth and an installed Chrome-family browser",
+  },
+  async (t) => {
+    const dir = tempDir(t);
+    const env = { PATH: process.env["PATH"], HOME: process.env["HOME"] };
+    const app = await launchAppBrowser({ dir, browserPath: HEADED_BIN, env });
+    const display = app.display.env["DISPLAY"];
+    assert.match(display ?? "", /^:\d+$/);
+    assert.equal(app.display.env["XAUTHORITY"], path.join(dir, "Xauthority"));
+    await app.page.goto("data:text/html,<title>headed</title>");
+    assert.equal(await app.page.title(), "headed");
+    await app.close();
+    assert.equal(existsSync(`/tmp/.X${display?.slice(1)}-lock`), false, "close() stops the virtual display");
+  },
+);

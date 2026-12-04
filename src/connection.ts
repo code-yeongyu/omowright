@@ -216,9 +216,9 @@ export class BrowserConnection {
         }
       },
       resolvePath: (value: string) => path.resolve(this.#storageRoot, value),
-      ensurePath: async (value: string) => {
+      ensurePath: async (value: string, mode?: string) => {
         const resolved = path.resolve(this.#storageRoot, value);
-        await mkdir(path.dirname(resolved), { recursive: true });
+        if (mode !== "read") await mkdir(path.dirname(resolved), { recursive: true });
         return resolved;
       },
       registerReadableDownloadPath: (value: string) => value,

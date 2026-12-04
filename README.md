@@ -290,6 +290,37 @@ later runs reuse it and reject a conflicting seed. Never copy Google or
 1Password cookies between profiles. Full lifecycle:
 [`docs/cloakbrowser-persistent-profile.md`](docs/cloakbrowser-persistent-profile.md).
 
+## Application browser preset
+
+An application that keeps its own long-lived browser can launch it with one call
+instead of carrying a launch wrapper:
+
+```ts
+import { launchAppBrowser } from "omowright";
+
+const app = await launchAppBrowser({ dir: "/path/to/state" });
+await app.page.goto("https://example.com/settings");
+await app.page.getByLabel("Photo").setInputFiles("/path/to/photo.png");
+await app.close();
+```
+
+- The profile lives in `<dir>/profile` (mode `0700`); the browser is driven over
+  a pipe, never a debugging port, and keeps its own identity (no user agent or
+  automation flag).
+- Headed by default. On Linux without `DISPLAY` or `WAYLAND_DISPLAY` it starts a
+  private Xvfb (no TCP listener, cookie in `<dir>`) and `close()` stops it;
+  `headless: true` skips the display. macOS and Windows draw a normal window.
+- Non-web schemes (`mailto:`, an installed app's own scheme) are blocked through
+  the profile's URL policy, so no "Open application?" prompt can take the tab;
+  `blockExternalApps: false` turns that off.
+- `browserPath` picks the binary (default: the first installed Chrome-family
+  browser); `appBrowserPrerequisites()` lists what would stop a launch on this
+  host, for a startup diagnostic.
+- `locator.setInputFiles()` takes paths, one `{ name, mimeType, buffer }`
+  payload or a list, and `null` to clear. A missing path, a directory or a
+  target with no file input rejects with `FileInputError` (`code`:
+  `missing_file`, `not_a_file`, `not_file_input`).
+
 ## Development
 
 ```bash

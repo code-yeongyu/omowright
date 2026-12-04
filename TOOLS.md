@@ -59,6 +59,13 @@ running Chromium DevTools endpoint).
   `hover`, `check`, `selectOption`, `dragTo`, `setInputFiles`, `textContent`,
   `innerText`, `allTextContents`, `allInnerTexts`, `isVisible`, `waitFor`,
   `first/nth/last`, `filter`, `and` (both match), `or` (either matches, document order).
+  `setInputFiles(paths | payload | payloads | null)`: a payload is
+  `{ name, mimeType?, buffer }`; `null` clears. A missing path, a directory or a
+  target with no file input rejects with `FileInputError` (`code`).
+- `launchAppBrowser({ dir, browserPath?, headless?, url? })` — a long-lived
+  application browser: persistent profile in `<dir>/profile`, pipe transport,
+  headed (private Xvfb on a display-less Linux host), non-web schemes blocked.
+  Returns `{ connection, page, display, close() }`.
 - `page.getByRole(role, options?)`, `getByText(text, { exact })`,
   `getByLabel(text, { exact })`, `getByPlaceholder(text, { exact })`,
   `getByAltText(text, { exact })`, `getByTitle(text, { exact })`,
