@@ -104,6 +104,20 @@ test("page.annotatedScreenshot schema exposes fullPage, clip, and maxElements", 
   assert.equal(maxElements?.default, 200);
 });
 
+test("context.cookies schema documents optional urls and HttpOnly session cookie values", () => {
+  const schema = toolSchemas.find(({ name }) => name === "context.cookies");
+  assert.ok(schema);
+  assert.ok(schema.description.length <= 220);
+  assert.ok(schema.description.includes("values include HttpOnly session cookies"));
+  for (const field of ["name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite"]) {
+    assert.ok(schema.description.includes(field), `description missing returned field ${field}`);
+  }
+  const urls = Reflect.get(schema.parameters.properties, "urls");
+  assert.ok(urls && "anyOf" in urls);
+  assert.deepEqual(urls.anyOf, [{ type: "string" }, { type: "array", items: { type: "string" } }]);
+  assert.equal("required" in schema.parameters, false);
+});
+
 test("toolSchemas are complete and lean", () => {
   assert.ok(Array.isArray(toolSchemas));
   assert.ok(toolSchemas.length >= 8);

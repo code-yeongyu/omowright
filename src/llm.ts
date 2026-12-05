@@ -1,4 +1,5 @@
 import { annotatedScreenshotToolSchema } from "./annotated-screenshot.ts";
+import { contextCookiesToolSchema } from "./context-tool-schemas.ts";
 import { inputToolSchemas } from "./input-tool-schemas.ts";
 import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
 import { routeToolSchemas } from "./route-tool-schemas.ts";
@@ -226,6 +227,7 @@ export const toolSchemas = [
       required: ["connection"],
     },
   },
+  contextCookiesToolSchema,
   {
     name: "injectCookies",
     description:
