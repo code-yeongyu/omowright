@@ -12,8 +12,13 @@ import type { AsideCliUpdate } from "./cli-update.ts";
 import { AsideReplError } from "./errors.ts";
 import { LineTransport } from "./line-transport.ts";
 import { McpTransport } from "./mcp-transport.ts";
-import { parseJobProbe, parseJobReport, pollJobLine, probeJobLine, startJobLine } from "./repl-job.ts";
-import type { AsideChildProcess, AsideSessionOptions, AsideSnapshotOptions } from "./session-types.ts";
+import { callLine, parseCallReport, stateProbeLine } from "./repl-line.ts";
+import type {
+  AsideChildProcess,
+  AsideSessionOptions,
+  AsideSnapshotOptions,
+  AsideWaitOptions,
+} from "./session-types.ts";
 
 export { AsideReplError } from "./errors.ts";
 export { findAsideBinary } from "./cli-binary.ts";
@@ -22,11 +27,12 @@ type JsonObject = Readonly<Record<string, unknown>>;
 const isObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null;
 
 export const DEFAULT_START_TIMEOUT_MS = 15_000;
+// Aside stops one REPL evaluation after 120 s (repl-line.ts); wait a little longer for its own error.
 export const DEFAULT_CALL_TIMEOUT_MS = 125_000;
-// `aside repl --help` and the mcp repl tool: "120s timeout" per evaluation (repl-job.ts).
-export const DEFAULT_REPL_EVAL_LIMIT_MS = 120_000;
-// Evaluations the CLI itself may fail in a row while the job lives on before the call gives up.
-const MAX_CLI_FAILURES = 3;
+// Budget for the one evaluation that asks whether the REPL kept the session's state.
+const STATE_PROBE_TIMEOUT_MS = 15_000;
+const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_WAIT_INTERVAL_MS = 2_000;
 
 type Transport = LineTransport | McpTransport;
 
@@ -34,12 +40,12 @@ export class AsideSession {
   #transport: Transport;
   #queue: Promise<unknown> = Promise.resolve();
   #callTimeoutMs: number;
-  // One evaluation waits at most half the CLI's limit, and gets the other half to answer.
-  #sliceMs: number;
   #protocol: "line" | "mcp";
   #respawn: (() => Promise<AsideChildProcess>) | null;
   #startTimeoutMs: number;
-  // The current REPL ran a call for this session, so its job table must still be there.
+  // Set on globalThis by every call; a REPL without it lost the session's globals and `page`.
+  #marker = randomBytes(8).toString("hex");
+  // The current REPL ran a call for this session, so the marker must still be there.
   #hasState = false;
   #closed = false;
   declare engine: "aside";
@@ -53,7 +59,6 @@ export class AsideSession {
     child: AsideChildProcess,
     {
       callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
-      replEvalLimitMs = DEFAULT_REPL_EVAL_LIMIT_MS,
       protocol = "line",
       account = null,
       respawn,
@@ -63,7 +68,6 @@ export class AsideSession {
     this.#protocol = protocol;
     this.#transport = this.#transportFor(child);
     this.#callTimeoutMs = callTimeoutMs;
-    this.#sliceMs = Math.max(1, Math.floor(replEvalLimitMs / 2));
     this.#respawn = respawn ?? null;
     this.#startTimeoutMs = startTimeoutMs;
     this.engine = "aside";
@@ -83,13 +87,33 @@ export class AsideSession {
     return (await this.runWithLogs(code)).value;
   }
 
-  // A call lasts up to callTimeoutMs however long that is: the code runs as a job in the REPL and
-  // each evaluation waits on it for one slice below the CLI's own limit (repl-job.ts).
   async runWithLogs(code: string): Promise<{ value: unknown; logs: string[] }> {
     if (typeof code !== "string" || code.trim() === "") throw new TypeError("run() needs JavaScript source");
-    const run = this.#queue.then(() => this.#runJob(code));
+    const run = this.#queue.then(() => this.#runCall(code));
     this.#queue = run.catch(() => {});
     return run;
+  }
+
+  // Waits for a human step (a code sent by e-mail, an approval on a phone) for up to timeoutMs:
+  // `check` runs as its own short call every intervalMs until it returns a truthy value, which
+  // waitFor() returns. One call cannot wait that long: Aside ends any evaluation after 120 s.
+  async waitFor(
+    check: string,
+    { timeoutMs = DEFAULT_WAIT_TIMEOUT_MS, intervalMs = DEFAULT_WAIT_INTERVAL_MS }: AsideWaitOptions = {},
+  ): Promise<unknown> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const value = await this.run(check);
+      if (value) return value;
+      const left = deadline - Date.now();
+      if (left <= 0)
+        throw new AsideReplError(
+          "repl_timeout",
+          `waitFor: the check did not pass within ${timeoutMs} ms; the session and its page are still there`,
+          { stateLost: false },
+        );
+      await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, left)));
+    }
   }
 
   async open(url: string) {
@@ -118,86 +142,67 @@ export class AsideSession {
     await this.#transport.close();
   }
 
-  async #runJob(code: string): Promise<{ value: unknown; logs: string[] }> {
-    const id = randomBytes(6).toString("hex");
-    const tag = `OMOW_RESULT_${id}:`;
-    const deadline = Date.now() + this.#callTimeoutMs;
-    const logs: string[] = [];
-    let started = false;
-    let cliFailures = 0;
-    for (;;) {
-      const waitMs = Math.max(0, Math.min(this.#sliceMs, deadline - Date.now()));
-      const line = started
-        ? pollJobLine(id, tag, waitMs)
-        : startJobLine(code, { id, tag, waitMs, expectState: this.#hasState });
-      let output: string[];
-      try {
-        output = await this.#evaluate(line, tag, waitMs + this.#sliceMs, started);
-      } catch (error) {
-        // The REPL lines catch every error the code throws, so a repl_error here is the CLI failing
-        // the evaluation itself: its evaluation limit, or a lost connection to the Aside app.
-        if (!(error instanceof AsideReplError) || error.code !== "repl_error") throw error;
-        const answer = await this.#evaluate(probeJobLine(id, tag), tag, this.#sliceMs, true);
-        const probe = parseJobProbe(answer.find((entry) => entry.startsWith(tag))?.slice(tag.length) ?? "");
-        if (probe.job && ++cliFailures <= MAX_CLI_FAILURES && Date.now() < deadline) {
-          started = true;
-          continue;
-        }
-        if (probe.table)
-          throw new AsideReplError("repl_error", error.message, { output: error.output, stateLost: false });
+  async #runCall(code: string): Promise<{ value: unknown; logs: string[] }> {
+    const tag = `OMOW_RESULT_${randomBytes(6).toString("hex")}:`;
+    const line = callLine(code, { session: this.#marker, tag, expectState: this.#hasState });
+    let output: string[];
+    try {
+      output = await this.#evaluate(line, tag, this.#callTimeoutMs);
+    } catch (error) {
+      // The line catches every error the code throws, so a repl_error here is the CLI failing the
+      // evaluation itself: its 120 s limit, or a lost connection to the Aside app.
+      if (!(error instanceof AsideReplError) || error.code !== "repl_error") throw error;
+      throw await this.#afterCliError(error, tag);
+    }
+    this.#hasState = true;
+    const reportAt = output.findIndex((entry) => entry.startsWith(tag));
+    const logs = output.filter((_, at) => at !== reportAt);
+    if (reportAt === -1)
+      throw new AsideReplError("repl_no_result", "aside repl finished the call without a result line", { output });
+    const report = parseCallReport(output[reportAt]?.slice(tag.length) ?? "");
+    switch (report.kind) {
+      case "value":
+        return { value: report.value, logs };
+      case "error":
+        throw new AsideReplError("repl_error", report.error, { output: logs, stateLost: false });
+      case "unserializable":
+        throw new AsideReplError(
+          "repl_unserializable",
+          "the code returned a value with no JSON form (a function, symbol or undefined member); return plain data",
+          { output, stateLost: false },
+        );
+      case "lost":
         this.#hasState = false;
         throw new AsideReplError(
           "repl_reset",
-          `${error.message}\nAside reset its REPL session with that error: globals and \`page\` are gone, browser tabs stay open. The call may have acted on the page; check it before repeating the call.`,
-          { output: error.output, stateLost: true },
+          "Aside reset its REPL session since the last call: globals and `page` are gone, browser tabs stay open. The call did not run.",
+          { output: logs, stateLost: true },
         );
-      }
-      started = true;
-      this.#hasState = true;
-      const reportAt = output.findIndex((entry) => entry.startsWith(tag));
-      logs.push(...output.filter((_, at) => at !== reportAt));
-      if (reportAt === -1)
-        throw new AsideReplError("repl_no_result", "aside repl finished the call without a result line", { output });
-      const report = parseJobReport(output[reportAt]?.slice(tag.length) ?? "");
-      switch (report.kind) {
-        case "value":
-          return { value: report.value, logs };
-        case "error":
-          throw new AsideReplError("repl_error", report.error, { output: logs, stateLost: false });
-        case "unserializable":
-          throw new AsideReplError(
-            "repl_unserializable",
-            "the code returned a value with no JSON form (a function, symbol or undefined member); return plain data",
-            { output, stateLost: false },
-          );
-        case "lost":
-          this.#hasState = false;
-          throw new AsideReplError(
-            "repl_reset",
-            `Aside reset its REPL session (it ends any single evaluation after its limit): globals and \`page\` are gone, browser tabs stay open. ${report.ran ? "The call had started and may have acted on the page; check it before repeating the call." : "The call did not run."}`,
-            { output: logs, stateLost: true },
-          );
-        case "pending":
-          if (Date.now() < deadline) continue;
-          throw new AsideReplError(
-            "repl_timeout",
-            `the call did not finish within ${this.#callTimeoutMs} ms; its code is still running in the REPL, and the session stays usable`,
-            { output: logs, stateLost: false },
-          );
-      }
     }
+  }
+
+  async #afterCliError(error: AsideReplError, tag: string): Promise<AsideReplError> {
+    const answer = await this.#evaluate(stateProbeLine(this.#marker, tag), tag, STATE_PROBE_TIMEOUT_MS);
+    if (answer.includes(`${tag}kept`))
+      return new AsideReplError("repl_error", error.message, { output: error.output, stateLost: false });
+    this.#hasState = false;
+    return new AsideReplError(
+      "repl_reset",
+      `${error.message}\nAside reset its REPL session with that error (it ends any single evaluation after 120 s): globals and \`page\` are gone, browser tabs stay open. The call may have acted on the page; check it before repeating it, and wait for long steps with waitFor().`,
+      { output: error.output, stateLost: true },
+    );
   }
 
   // A transport that died (the CLI exited, or an evaluation never answered and the CLI was
   // stopped) is replaced by a fresh CLI child. The interrupted code is never replayed.
-  async #evaluate(line: string, tag: string, timeoutMs: number, jobStarted: boolean): Promise<string[]> {
+  async #evaluate(line: string, tag: string, timeoutMs: number): Promise<string[]> {
     if (this.#closed) throw new AsideReplError("repl_closed", "aside repl session is closed", { stateLost: true });
     if (this.#transport.closed) throw await this.#reconnect(null, false);
     try {
       return await this.#transport.call(line, { tag, timeoutMs });
     } catch (error) {
       if (this.#closed || !this.#transport.closed || !(error instanceof AsideReplError)) throw error;
-      throw await this.#reconnect(error, jobStarted || error.code === "repl_timeout");
+      throw await this.#reconnect(error, true);
     }
   }
 
@@ -210,6 +215,8 @@ export class AsideSession {
         output,
         stateLost: true,
       });
+    // Reap the old child first: one stopped after a call that never answered may ignore SIGTERM.
+    await this.#transport.close();
     try {
       this.#transport = this.#transportFor(await this.#respawn());
       await this.#transport.ready(this.#startTimeoutMs);

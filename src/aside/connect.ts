@@ -6,12 +6,7 @@ import { asideCliVersion, replTransportFor } from "./cli-contract.ts";
 import { ensureLatestAsideCli, uncheckedCliUpdate } from "./cli-update.ts";
 import { AsideReplError } from "./errors.ts";
 import { asideOnboard } from "./onboard.ts";
-import {
-  AsideSession,
-  DEFAULT_CALL_TIMEOUT_MS,
-  DEFAULT_REPL_EVAL_LIMIT_MS,
-  DEFAULT_START_TIMEOUT_MS,
-} from "./session.ts";
+import { AsideSession, DEFAULT_CALL_TIMEOUT_MS, DEFAULT_START_TIMEOUT_MS } from "./session.ts";
 import type { AsideChildProcess, AsideSpawnedProcess, ConnectAsideOptions } from "./session-types.ts";
 
 const hasPipes = (child: AsideSpawnedProcess): child is AsideChildProcess =>
@@ -35,7 +30,6 @@ export async function connectAside({
   home,
   startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
   callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
-  replEvalLimitMs = DEFAULT_REPL_EVAL_LIMIT_MS,
   spawn = spawnChild,
 }: ConnectAsideOptions = {}) {
   let command = asideCommand;
@@ -92,7 +86,6 @@ export async function connectAside({
   };
   const session = new AsideSession(await startChild(), {
     callTimeoutMs,
-    replEvalLimitMs,
     protocol,
     account: account ?? null,
     respawn: startChild,

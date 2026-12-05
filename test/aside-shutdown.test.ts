@@ -69,7 +69,7 @@ for (const mode of ["line close", "line timeout", "failed line connect", "failed
         if (mode === "line timeout") {
           await assert.rejects(
             session.run("await new Promise(() => {});"),
-            (error) => error instanceof AsideReplError && error.code === "repl_timeout",
+            (error) => error instanceof AsideReplError && error.code === "repl_reset",
           );
           assert.equal(await session.run("return 1"), 1);
         }

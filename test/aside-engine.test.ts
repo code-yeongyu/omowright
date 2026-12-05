@@ -89,59 +89,20 @@ for (const cli of CLIS) {
     }
   });
 
-  // #313: Aside ends one evaluation after 120 s and resets its REPL. A call is bounded by its own
-  // callTimeoutMs, not by that limit, and keeps the session's globals (a human step can take minutes).
-  test(`[${cli.name}] a call longer than the CLI's evaluation limit returns its value and keeps globals`, async () => {
-    const aside = await connectAside({
-      asideCommand,
-      env: cliEnv({ ...cli.env, FAKE_ASIDE_EVAL_LIMIT_MS: "400" }),
-      replEvalLimitMs: 400,
-      callTimeoutMs: 10_000,
-    });
-    try {
-      await aside.run("globalThis.omowKept = 41;\nreturn null;");
-      const { value, logs } = await aside.runWithLogs(
-        'console.log("waiting");\nawait new Promise((wake) => setTimeout(wake, 1_500));\nreturn globalThis.omowKept + 1;',
-      );
-      assert.equal(value, 42);
-      assert.deepEqual(logs, ["waiting"]);
-    } finally {
-      await aside.close();
-    }
-  });
-
-  // A call past its own budget is abandoned, not the session: the error says the REPL state
-  // survived, and the next call still sees it.
-  test(`[${cli.name}] a call past its timeout fails with repl_timeout and the session keeps its state`, async () => {
-    const aside = await connect({ callTimeoutMs: 300, replEvalLimitMs: 400 });
-    try {
-      await aside.run("globalThis.omowKept = 5;\nreturn null;");
-      await assert.rejects(aside.run("await new Promise(() => {});\nreturn 1;"), (error) => {
-        assert.ok(error instanceof AsideReplError);
-        assert.equal(error.code, "repl_timeout");
-        assert.equal(error.stateLost, false);
-        return true;
-      });
-      assert.equal(await aside.run("return globalThis.omowKept"), 5);
-    } finally {
-      await aside.close();
-    }
-  });
-
-  // When the CLI's REPL is gone (the CLI died, stopped answering, or reset itself at its limit), the
-  // call fails with repl_reset and stateLost, the interrupted code is not replayed, and the next
-  // call runs on a working session with fresh globals.
+  // #313: Aside ends one evaluation after 120 s and resets its REPL; a CLI can also die or freeze.
+  // Each way of losing the REPL ends the call with repl_reset and stateLost, the interrupted code
+  // is not replayed, and the session's next call runs on a fresh REPL instead of a closed session.
   for (const [cause, code, evalLimit] of [
+    ["the call runs into the CLI's evaluation limit", "await new Promise((wake) => setTimeout(wake, 1_500));", "300"],
+    ["the call outlives its own callTimeoutMs", "await new Promise(() => {});", undefined],
     ["the CLI exits mid-call", "exitCli(3);", undefined],
     ["the CLI stops answering", "freeze();", undefined],
-    ["the CLI resets its REPL at its own limit", "await new Promise((wake) => setTimeout(wake, 1_500));", "300"],
   ] as const) {
     test(`[${cli.name}] ${cause}: repl_reset with stateLost, then the session works again`, async () => {
       const aside = await connectAside({
         asideCommand,
         env: cliEnv({ ...cli.env, ...(evalLimit ? { FAKE_ASIDE_EVAL_LIMIT_MS: evalLimit } : {}) }),
-        replEvalLimitMs: 2_000,
-        callTimeoutMs: 10_000,
+        callTimeoutMs: 2_000,
       });
       try {
         await aside.run("globalThis.omowKept = 5;\nreturn null;");
@@ -158,6 +119,33 @@ for (const cli of CLIS) {
       }
     });
   }
+
+  // #313: a human step outlasts the CLI's evaluation limit. waitFor() checks in short calls until
+  // the check passes, so the page and globals stay; when it gives up, the session is still usable.
+  test(`[${cli.name}] waitFor outlasts the CLI's evaluation limit, keeps globals and times out cleanly`, async () => {
+    const aside = await connectAside({
+      asideCommand,
+      env: cliEnv({ ...cli.env, FAKE_ASIDE_EVAL_LIMIT_MS: "300" }),
+      callTimeoutMs: 2_000,
+    });
+    try {
+      await aside.run("globalThis.omowKept = 5;\nglobalThis.omowChecks = 0;\nreturn null;");
+      const code = await aside.waitFor(
+        "globalThis.omowChecks += 1;\nreturn globalThis.omowChecks >= 8 ? 'code-' + globalThis.omowKept : null;",
+        { timeoutMs: 10_000, intervalMs: 100 },
+      );
+      assert.equal(code, "code-5");
+      await assert.rejects(aside.waitFor("return false;", { timeoutMs: 400, intervalMs: 100 }), (error) => {
+        assert.ok(error instanceof AsideReplError);
+        assert.equal(error.code, "repl_timeout");
+        assert.equal(error.stateLost, false);
+        return true;
+      });
+      assert.equal(await aside.run("return globalThis.omowChecks"), 8);
+    } finally {
+      await aside.close();
+    }
+  });
 }
 
 // Page output can contain the prompt text, and the pipe can split right after it; the call
@@ -237,14 +225,17 @@ test("close() after a call timeout ends an aside mcp that ignores SIGTERM", { ti
   try {
     await assert.rejects(
       aside.run("await new Promise(() => {});\nreturn 1;"),
-      (error) => error instanceof AsideReplError && error.code === "repl_timeout",
+      (error) => error instanceof AsideReplError && error.code === "repl_reset",
     );
     await aside.close();
-    const { pid } = child;
-    assert.ok(pid !== undefined);
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(children.length, 2, "the timed-out child was replaced by a fresh one");
+    for (const { pid } of children) {
+      assert.ok(pid !== undefined);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
   } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    for (const spawned of children)
+      if (spawned.exitCode === null && spawned.signalCode === null) spawned.kill("SIGKILL");
   }
 });
 

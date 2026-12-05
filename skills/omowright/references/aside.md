@@ -56,27 +56,28 @@ them, use the next engine.
 
 ## Long calls and human steps
 
-Aside itself ends any single REPL evaluation after 120 s; it answers with a
-misleading "Could not connect to Aside" error and resets the REPL, losing
-`page` and globals. omowright never hands Aside one evaluation that long: a call
-runs as a job in the REPL and is awaited in slices under that limit, so a call
-lasts as long as `callTimeoutMs` (default 125 s) allows. To wait for a person,
-for example a code that arrives by e-mail, give the session a budget that fits
-the step and wait inside the page:
+Aside itself ends any single REPL evaluation after 120 s. It answers with a
+misleading "Could not connect to Aside" error and resets the REPL, so `page`
+and globals are gone. It also cancels every timer an evaluation started once
+that evaluation ends, so no work started in one call keeps running after it.
+No client setting lifts this: keep each `run()` well under two minutes, and a
+call that runs into the limit fails with `repl_reset`.
+
+To wait for a person (a code that arrives by e-mail, an approval on a phone),
+wait across many short calls with `waitFor(check, { timeoutMs, intervalMs })`.
+It runs `check` as its own call every `intervalMs` (default 2 s) until the check
+returns a truthy value, and returns that value. `page` and globals stay between
+checks:
 
 ```js
-const aside = await connectAside({ callTimeoutMs: 15 * 60_000 });
 // ... reach the page that asks for the code, then tell the user what to do ...
-await aside.run(
-  'await page.locator("input[name=code]").waitFor({ state: "detached", timeout: 14 * 60_000 });',
-);
+await aside.waitFor('return !(await page.locator("input[name=code]").count());', {
+  timeoutMs: 15 * 60_000,
+});
 ```
 
-Playwright waits keep their own `timeout`; set it below `callTimeoutMs`. You
-can also wait between short calls and poll the page. If the wait ends in
-`repl_timeout`, the session and page are still there; on `repl_reset`, attach
-the tab again (`listBrowserTabs()`, `attachBrowserTab(targetId)`) and read the
-page before acting.
+If the check never passes, `waitFor` fails with `repl_timeout` (`stateLost:
+false`): the session and the page are still there.
 
 ## Working in the REPL
 
@@ -116,12 +117,13 @@ Every failed call carries `error.stateLost`: `false` means globals and `page`
 are as they were, `true` means they are gone (browser tabs stay open).
 
 - `repl_error` is the page code's own exception; the session stays usable.
-- `repl_timeout`: the call outlived `callTimeoutMs`. Its code keeps running in
-  the REPL and the session stays usable (`stateLost: false`).
-- `repl_reset`: the REPL behind the session was lost (the CLI exited, stopped
-  answering, or Aside reset it). omowright already started a new one, so the
-  next call works, but re-attach your tab first. The interrupted code is never
-  repeated for you; check the page before repeating an action.
+- `repl_timeout`: `waitFor` gave up; the session and its page are unchanged.
+- `repl_reset`: the REPL behind the session was lost. The call ran into Aside's
+  120 s limit, outlived `callTimeoutMs` (default 125 s), or the CLI exited or
+  stopped answering. omowright already reconnected, so the next call works:
+  attach your tab again (`listBrowserTabs()`, `attachBrowserTab(targetId)`)
+  and read the page before acting. The interrupted code is never repeated for
+  you.
 - `repl_closed`: you closed the session, or reconnecting failed: connect again.
 
 `repl_start_timeout` and

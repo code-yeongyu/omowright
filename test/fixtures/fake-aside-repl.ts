@@ -13,6 +13,7 @@
 // EOF. FAKE_ASIDE_HELP_HANG makes `aside repl --help` never answer; `aside mcp --help` lists tools.
 // FAKE_ASIDE_EVAL_LIMIT_MS caps one evaluation the way Aside's 120 s limit does (#313): past it the
 // call fails with Aside's "Could not connect" text and the REPL starts over with fresh globals.
+// As in Aside, every timer an evaluation started is cancelled when that evaluation ends.
 // `exitCli(code)` ends the CLI mid-call; `freeze()` blocks it so it never answers again.
 import { createInterface } from "node:readline";
 import vm from "node:vm";
@@ -81,12 +82,23 @@ interface FakeTab {
 const EVAL_LIMIT_MS = Number(process.env["FAKE_ASIDE_EVAL_LIMIT_MS"] ?? 0);
 const LIMIT_TEXT =
   "Could not connect to Aside at http://127.0.0.1:21420. Check the browser and local network permissions.";
+const evalTimers = new Set<ReturnType<typeof setTimeout>>();
 const makeContext = () =>
   vm.createContext({
     exitCli: (code: number) => process.exit(code),
     freeze: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0),
-    setTimeout,
-    clearTimeout,
+    setTimeout: (run: () => void, ms: number) => {
+      const timer = setTimeout(() => {
+        evalTimers.delete(timer);
+        run();
+      }, ms);
+      evalTimers.add(timer);
+      return timer;
+    },
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => {
+      evalTimers.delete(timer);
+      clearTimeout(timer);
+    },
     console: { log: (...values: unknown[]) => write(`${values.map(String).join(" ")}\n`) },
     JSON,
     Promise,
@@ -124,19 +136,21 @@ const makeContext = () =>
 const tabs: FakeTab[] = [];
 let context = makeContext();
 const evaluate = async (code: string): Promise<unknown> => {
-  const run = vm.runInContext(`(async () => { ${code}\n })()`, context);
-  if (!EVAL_LIMIT_MS) return run;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const limit = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      context = makeContext();
-      reject(new Error(LIMIT_TEXT));
-    }, EVAL_LIMIT_MS);
-  });
+  let limit: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([run, limit]);
+    const run = vm.runInContext(`(async () => { ${code}\n })()`, context);
+    if (!EVAL_LIMIT_MS) return await run;
+    const capped = new Promise((_, reject) => {
+      limit = setTimeout(() => {
+        context = makeContext();
+        reject(new Error(LIMIT_TEXT));
+      }, EVAL_LIMIT_MS);
+    });
+    return await Promise.race([run, capped]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(limit);
+    for (const timer of evalTimers) clearTimeout(timer);
+    evalTimers.clear();
   }
 };
 const errorText = (error: unknown) => String(field(error, "message") ?? error);
