@@ -7,6 +7,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { WEB_SCHEMES, appBrowserPrerequisites, blockExternalApps, launchAppBrowser } from "../src/index.ts";
 import { startSnoopServer } from "./fixtures/snoop-server.ts";
+import { verifyAppResource } from "./fixtures/app-resource.ts";
 
 const skip = !process.env["SHELL_BIN"] && "SHELL_BIN is required";
 
@@ -57,15 +58,19 @@ test(
   { skip, timeout: 30_000 },
   async (t) => {
     const dir = tempDir(t);
-    const app = await launchAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true });
-    try {
-      assert.equal(app.page.url(), "about:blank");
-      assert.ok(existsSync(path.join(dir, "profile", "Default", "Preferences")));
-      await app.page.goto("data:text/html,<title>ok</title>");
-      assert.equal(await app.page.title(), "ok");
-    } finally {
-      await app.close();
-    }
+    await verifyAppResource(async (readableUrls) => {
+      const app = await launchAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true, readableUrls });
+      try {
+        assert.equal(app.page.url(), "about:blank");
+        assert.ok(existsSync(path.join(dir, "profile", "Default", "Preferences")));
+        await app.page.goto("data:text/html,<title>ok</title>");
+        assert.equal(await app.page.title(), "ok");
+        return app;
+      } catch (error) {
+        await app.close();
+        throw error;
+      }
+    });
     const fixture = await startSnoopServer();
     const open = (profileName: string) =>
       launchAppBrowser({ dir, profileName, browserPath: process.env["SHELL_BIN"], headless: true, url: fixture.url });
