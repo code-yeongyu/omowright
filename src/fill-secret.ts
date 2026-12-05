@@ -20,6 +20,7 @@ export type FillSecretCode = SecretResolverCode | "not_a_field";
 export type FillSecretResult = { filled: true; origin: string } | { filled: false; code: FillSecretCode };
 export interface FillSecretOptions {
   ref: string;
+  boxes?: string;
 }
 export interface SecretResolveRequest {
   ref: string;
@@ -35,6 +36,22 @@ export function fillSecretRef(options: FillSecretOptions): string {
   const ref: unknown = options?.ref;
   if (typeof ref !== "string" || ref.length === 0) throw new TypeError("fillSecret needs { ref: <non-empty string> }");
   return ref;
+}
+
+export function fillSecretBoxes(options: FillSecretOptions): string | undefined {
+  const boxes: unknown = options?.boxes;
+  if (boxes === undefined) return undefined;
+  if (typeof boxes !== "string" || boxes.length === 0)
+    throw new TypeError("fillSecret boxes must be a non-empty selector string");
+  return boxes;
+}
+
+/** Splits a resolved secret across `count` one-character boxes, stripping separators (e.g. ABC-123) when needed. */
+export function splitSecretForBoxes(value: string, count: number): readonly string[] | null {
+  const whole = [...value];
+  if (whole.length === count) return whole;
+  const bare = whole.filter((ch) => /[\p{L}\p{N}]/u.test(ch));
+  return bare.length === count ? bare : null;
 }
 
 function isResolverCode(code: unknown): code is SecretResolverCode {

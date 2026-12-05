@@ -12,7 +12,14 @@ const clickCount = positiveInteger;
 const steps = positiveInteger;
 const secret = {
   type: "object",
-  properties: { ref: { type: "string", minLength: 1, description: "An opaque secret reference, never its value." } },
+  properties: {
+    ref: { type: "string", minLength: 1, description: "An opaque secret reference, never its value." },
+    boxes: {
+      type: "string",
+      minLength: 1,
+      description: "Optional CSS selector matching all one-character boxes of a split code field in DOM order.",
+    },
+  },
   required: ["ref"],
 };
 
