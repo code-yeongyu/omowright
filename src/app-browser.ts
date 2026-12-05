@@ -1,8 +1,9 @@
-import { mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { detectBrowsers } from "./bsk/browsers.ts";
 import type { BrowserConnection } from "./connection.ts";
 import { blockExternalApps } from "./external-apps.ts";
+import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { connectPipe } from "./pipe.ts";
 import { displayPrerequisite, startDisplay, type AppDisplay } from "./virtual-display.ts";
 
@@ -12,6 +13,8 @@ type AppPage = Awaited<ReturnType<BrowserConnection["newTab"]>>;
 export interface AppBrowserOptions {
   /** The browser's own state directory: the profile lives in `<dir>/profile`, a virtual display's cookie in `<dir>`. */
   readonly dir: string;
+  /** Explicit app-owned subprofile. Omitting it keeps the existing `<dir>/profile` layout. */
+  readonly profileName?: string;
   /** The Chromium-family binary to run; else the first installed Chrome-family browser. */
   readonly browserPath?: string | undefined;
   /** Run without a window (and without a display on Linux). Default false: a real, headed browser. */
@@ -42,6 +45,29 @@ export class NoBrowserError extends Error {
 }
 
 const NO_BROWSER = "Chrome or Chromium is not installed; install one or pass browserPath";
+
+function appStateDir(options: AppBrowserOptions): string {
+  if (options.profileName === undefined) return options.dir;
+  const name = options.profileName;
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name))
+    throw new TypeError("profileName must be a portable lowercase directory name (1-64 characters)");
+  if (
+    options.browserArgs?.some((arg) =>
+      /^--(?:user-data-dir|profile-directory|remote-debugging-port|remote-debugging-address)(?:=|$)/i.test(arg),
+    )
+  )
+    throw new TypeError("named app profiles own their data directory and debugging transport");
+  mkdirSync(options.dir, { recursive: true, mode: 0o700 });
+  let dir = options.dir;
+  for (const segment of ["profiles", name, "profile"]) {
+    dir = join(dir, segment);
+    const existing = lstatSync(dir, { throwIfNoEntry: false });
+    if (existing && !existing.isDirectory())
+      throw new TypeError("named app profile path must contain only directories");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  return join(options.dir, "profiles", name);
+}
 
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
   if (options.browserPath !== undefined && options.browserPath !== "") return options.browserPath;
@@ -81,34 +107,44 @@ function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "di
 export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppBrowser> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
-  const profile = join(options.dir, "profile");
+  const dir = appStateDir(options);
+  const profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
-  if (options.blockExternalApps !== false) blockExternalApps(profile);
   const browserPath = browserPathOf(options);
   if (browserPath === null) throw new NoBrowserError(NO_BROWSER);
-  const display =
-    options.headless === true
-      ? { env: {}, stop: async () => undefined }
-      : await startDisplay({ platform, env, dir: options.dir });
+  const lockPath = join(dir, "app-profile.flock");
+  const lock = options.profileName === undefined ? undefined : await tryAcquire(lockPath);
+  if (lock === null) throw new Error("The selected app profile is already open");
+  let display: AppDisplay | undefined;
+  let connection: BrowserConnection | undefined;
+  let closing: Promise<void> | undefined;
+  const close = () =>
+    (closing ??= (async () => {
+      try {
+        await connection?.close();
+      } finally {
+        try {
+          await display?.stop();
+        } finally {
+          await lock?.release();
+        }
+      }
+    })());
   try {
-    const connection = await connectPipe({
+    if (lock) await probeOnce(lockPath);
+    if (options.blockExternalApps !== false) blockExternalApps(profile);
+    display =
+      options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });
+    connection = await connectPipe({
       browserPath,
       browserArgs: appBrowserArgs(profile, { ...options, platform }),
       spawnOptions: { env: { ...env, ...display.env } },
       storageRoot: profile,
     });
     const page = await connection.newTab(options.url ?? "about:blank");
-    return {
-      connection,
-      page,
-      display,
-      close: async () => {
-        await connection.close();
-        await display.stop();
-      },
-    };
+    return { connection, page, display, close };
   } catch (error) {
-    await display.stop();
+    await close();
     throw error;
   }
 }
