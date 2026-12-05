@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBrowserWorkspace, sleep } from "../src/index.ts";
+import { createBrowserWorkspace, launchAppBrowser, sleep } from "../src/index.ts";
 
 test("workspace artifacts round-trip bytes and stay within their granted directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "browser-artifacts-"));
@@ -36,3 +36,32 @@ test("the explicit pacing delay rejects invalid bounds and honors cancellation",
   await sleep(0);
   await assert.rejects(sleep(10_000, AbortSignal.abort()), { name: "AbortError" });
 });
+
+test(
+  "a workspace delivers the browser's PNG bytes intact to the calling kernel",
+  { skip: !process.env["SHELL_BIN"] },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "browser-png-"));
+    let app;
+    try {
+      const artifacts = join(dir, "artifacts");
+      await mkdir(artifacts);
+      const ws = await createBrowserWorkspace(artifacts);
+      app = await launchAppBrowser({ dir: join(dir, "state"), headless: true, browserPath: process.env["SHELL_BIN"] });
+      await app.page.setContent("<main>Workspace screenshot</main>");
+      await app.page.setViewportSize({ width: 320, height: 120 });
+      const png = await app.page.screenshot({ type: "png" });
+      await ws.fs.writeFile("page.png", png);
+      const image = await ws.fs.readFile("page.png");
+      assert.deepEqual(image, png);
+      assert.equal(image.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+      assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [320, 120]);
+    } finally {
+      try {
+        await app?.close();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
+  },
+);
