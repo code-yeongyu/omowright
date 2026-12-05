@@ -195,3 +195,144 @@ test(
     assert.deepEqual(calls, [{ ref: "test://code/1", origin: frameOrigin }]);
   },
 );
+
+const SPLIT_PLAIN = `<!doctype html><body style="margin:0">
+  <form id="f" style="display:flex;gap:0;margin:0;padding:0">
+    ${Array.from({ length: 6 }, (_, i) => `<input id="c${i}" maxlength="1" style="display:block;width:50px;height:80px;font:48px sans-serif;color:#00ff00;background:#ff0000;border:0;padding:0;margin:0">`).join("")}
+  </form>
+</body>`;
+
+const SPLIT_AUTO_ADVANCE_AND_PASTE = `<!doctype html><body style="margin:0">
+  <form id="f">
+    <div id="g1">
+      <input id="a0" maxlength="1"><input id="a1" maxlength="1"><input id="a2" maxlength="1">
+    </div>
+    <span>-</span>
+    <div id="g2">
+      <input id="a3" maxlength="1"><input id="a4" maxlength="1"><input id="a5" maxlength="1">
+    </div>
+  </form>
+  <script>
+    const boxes = Array.from(document.querySelectorAll('#f input'));
+    boxes.forEach((box, i) => {
+      box.addEventListener('input', () => {
+        if (box.value.length === 1 && boxes[i + 1]) boxes[i + 1].focus();
+      });
+      box.addEventListener('paste', (e) => {
+        const text = (e.clipboardData?.getData('text') || '').replace(/[^A-Za-z0-9]/g, '');
+        if (!text) return;
+        e.preventDefault();
+        [...text].slice(0, boxes.length).forEach((ch, idx) => { boxes[idx].value = ch; });
+      });
+    });
+  </script>
+</body>`;
+
+const SPLIT_EXPLICIT_BOXES = `<!doctype html><body style="margin:0">
+  <div id="wrap">
+    ${Array.from({ length: 6 }, (_, i) => `<input class="otp-box" id="b${i}">`).join("")}
+  </div>
+  <div id="bad"><input class="bad-box" type="hidden"><input class="bad-box"></div>
+</body>`;
+
+async function boxValues(page: PipePage, prefix: string, count = 6): Promise<string[]> {
+  return await page.evaluate<string[]>(
+    `Array.from({ length: ${count} }, (_, i) => document.getElementById(${JSON.stringify(prefix)} + i).value)`,
+  );
+}
+
+test(
+  "#415: fillSecret fills six maxlength=1 boxes without auto-advance and seals every box in reads and screenshot",
+  { skip },
+  async () => {
+    installHook(() => ({ ok: true, value: SECRET }));
+    const origin = await serve(() => SPLIT_PLAIN);
+    const page = await openSensitiveTab();
+    await page.goto(`${origin}/`);
+    const result = await page.fillSecret("#c0", { ref: "test://code/split" });
+    assert.deepEqual(result, { filled: true, origin });
+    assert.deepEqual(calls, [{ ref: "test://code/split", origin }]);
+    assert.equal((await boxValues(page, "c")).join(""), SECRET);
+    for (let i = 0; i < 6; i += 1) {
+      assert.equal(await page.locator(`#c${i}`).inputValue(), PLACEHOLDER);
+    }
+    assert.ok(!(await page.content()).includes(SECRET), "content() carries the split value");
+    assert.ok(!JSON.stringify(await page.snapshot()).includes(SECRET), "snapshot carries the split value");
+    const image = decodePng(await page.screenshot({ type: "png" }));
+    const dpr = await page.evaluate<number>("window.devicePixelRatio");
+    for (let i = 0; i < 6; i += 1) {
+      const cx = Math.round((i * 50 + 25) * dpr);
+      const cy = Math.round(40 * dpr);
+      assert.ok(
+        isColor(pixel(image, cx, cy), [0, 0, 0]),
+        `box ${i} pixel (${cx}, ${cy}) is not blank: ${pixel(image, cx, cy).join(",")}`,
+      );
+    }
+  },
+);
+
+test(
+  "#415: fillSecret fills two groups of three with auto-advance and paste handler, stripping dashes (ABC-123)",
+  { skip },
+  async () => {
+    const dashed = "ABC-123";
+    installHook(() => ({ ok: true, value: dashed }));
+    const origin = await serve(() => SPLIT_AUTO_ADVANCE_AND_PASTE);
+    const page = await openSensitiveTab();
+    await page.goto(`${origin}/`);
+    const result = await page.fillSecret("#a0", { ref: "test://code/slack" });
+    assert.deepEqual(result, { filled: true, origin });
+    assert.deepEqual(await boxValues(page, "a"), ["A", "B", "C", "1", "2", "3"]);
+    for (let i = 0; i < 6; i += 1) {
+      assert.equal(await page.locator(`#a${i}`).inputValue(), PLACEHOLDER);
+    }
+  },
+);
+
+test(
+  "#415: fillSecret with explicit boxes selector fills every box and refuses bad boxes before resolving",
+  { skip },
+  async () => {
+    installHook(() => ({ ok: true, value: SECRET }));
+    const origin = await serve(() => SPLIT_EXPLICIT_BOXES);
+    const page = await openSensitiveTab();
+    await page.goto(`${origin}/`);
+    assert.deepEqual(await page.fillSecret("#wrap", { ref: "test://code/bad", boxes: ".missing-box" }), {
+      filled: false,
+      code: "not_a_field",
+    });
+    assert.deepEqual(await page.fillSecret("#wrap", { ref: "test://code/bad", boxes: ".bad-box" }), {
+      filled: false,
+      code: "not_a_field",
+    });
+    assert.deepEqual(calls, [], "bad boxes selector must refuse before resolving");
+    const result = await page.fillSecret("#b0", { ref: "test://code/explicit", boxes: ".otp-box" });
+    assert.deepEqual(result, { filled: true, origin });
+    assert.deepEqual(await boxValues(page, "b"), [..."493817"]);
+  },
+);
+
+test(
+  "#415: wrong-length value and resolver refusal leave all six split boxes untouched and empty",
+  { skip },
+  async () => {
+    const origin = await serve(() => SPLIT_PLAIN);
+    const page = await openSensitiveTab();
+    await page.goto(`${origin}/`);
+    installHook(() => ({ ok: true, value: "49381" }));
+    assert.deepEqual(await page.fillSecret("#c0", { ref: "test://code/short" }), {
+      filled: false,
+      code: "not_a_field",
+    });
+    assert.deepEqual(await boxValues(page, "c"), ["", "", "", "", "", ""]);
+    for (let i = 0; i < 6; i += 1) {
+      assert.equal(await page.locator(`#c${i}`).inputValue(), "");
+    }
+    installHook(() => ({ ok: false, code: "origin_mismatch" }));
+    assert.deepEqual(await page.fillSecret("#c0", { ref: "test://code/refused" }), {
+      filled: false,
+      code: "origin_mismatch",
+    });
+    assert.deepEqual(await boxValues(page, "c"), ["", "", "", "", "", ""]);
+  },
+);

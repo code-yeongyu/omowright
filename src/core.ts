@@ -52,8 +52,10 @@ import {
   FILL_SECRET_SEAL,
   type FillSecretOptions,
   type FillSecretResult,
+  fillSecretBoxes,
   fillSecretRef,
   resolveSecret,
+  splitSecretForBoxes,
 } from "./fill-secret.ts";
 import { holdSensitiveBlanking, type SensitiveBlankHold, withSensitiveBlanking } from "./sensitive-blank.ts";
 import {
@@ -3375,20 +3377,124 @@ const FILL_SECRET_FIELD = `function(seal) {
   if (textual && seal) target.setAttribute('data-sensitive', seal);
   return textual;
 }`;
-// #411: the target is checked before the one-shot reference is resolved, and resolving is the last
-// step before typing. The field is sealed before the value enters it, so no omowright read or
-// capture ever shows it, and a resolver refusal leaves the field untouched.
-async function fillSecretElement(xn: OmOPage, jn: ElementTarget, Vn: string): Promise<FillSecretResult> {
-  if (!(await callOnElementSync<boolean>(xn, jn, FILL_SECRET_FIELD, ``))) return { filled: !1, code: `not_a_field` };
+const FILL_SECRET_BOXES = `function(action, boxesSelector, seal, want, focusIndex) {
+  const nonTextual = ['hidden', 'checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'range', 'color', 'date',
+    'datetime-local', 'month', 'time', 'week'];
+  const isTextual = (el) => {
+    if (!el || el.disabled || el.readOnly) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    return tag === 'TEXTAREA' || (tag === 'INPUT' && !nonTextual.includes(String(el.type || '').toLowerCase()));
+  };
+  const isOneCharBox = (el) => el instanceof HTMLInputElement && el.maxLength === 1 && isTextual(el);
+  const findSets = () => {
+    if (boxesSelector) {
+      let nodes;
+      try {
+        const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
+        const container = root && typeof root.querySelectorAll === 'function' ? root : this.ownerDocument;
+        nodes = Array.from(container.querySelectorAll(boxesSelector));
+      } catch {
+        return null;
+      }
+      if (nodes.length === 0 || !nodes.every(isTextual)) return null;
+      return { mode: 'split', sets: [nodes] };
+    }
+    const target = globalThis.__omowright?.retarget(this, 'follow-label') || this;
+    if (!isTextual(target)) return null;
+    if (!isOneCharBox(target)) return { mode: 'single', sets: [[target]] };
+    const sets = [];
+    let size = 1;
+    for (let scope = target.parentElement; scope !== null; scope = scope.parentElement) {
+      const found = Array.from(scope.querySelectorAll('input')).filter(isOneCharBox);
+      if (found.length > size) {
+        sets.push(found);
+        size = found.length;
+      }
+      if (scope instanceof HTMLFormElement || scope === target.ownerDocument?.body) break;
+    }
+    if (sets.length === 0) return { mode: 'single', sets: [[target]] };
+    return { mode: 'split', sets };
+  };
+  const found = findSets();
+  if (!found) return { ok: false };
+  if (action === 'inspect') {
+    return { ok: true, mode: found.mode, sizes: found.sets.map((s) => s.length) };
+  }
+  const boxes = found.sets.find((s) => s.length === want);
+  if (!boxes) return { ok: false };
+  if (action === 'seal') {
+    for (const box of boxes) box.setAttribute('data-sensitive', seal);
+    return { ok: true };
+  }
+  if (action === 'focus') {
+    const box = boxes[focusIndex];
+    if (!box) return { ok: false };
+    box.focus();
+    if (box.value !== '') box.value = '';
+    return { ok: true };
+  }
+  return { ok: false };
+}`;
+type FillSecretPlan =
+  | { readonly ok: false }
+  | { readonly ok: true; readonly mode: "single" | "split"; readonly sizes: readonly number[] };
+// #411/#415: the target (or split code box group) is checked before the one-shot reference is
+// resolved, and resolving is the last step before typing. Every box is sealed before any value
+// enters it, so no omowright read or capture ever shows it, and a refusal or wrong length leaves
+// every box untouched.
+async function fillSecretElement(
+  xn: OmOPage,
+  jn: ElementTarget,
+  Vn: string,
+  boxes?: string,
+): Promise<FillSecretResult> {
+  const plan = await callOnElementSync<FillSecretPlan>(xn, jn, FILL_SECRET_BOXES, `inspect`, boxes ?? ``, ``, 0, 0);
+  if (!plan.ok) return { filled: !1, code: `not_a_field` };
   let qn = await frameOriginOf(xn, jn);
   if (qn === void 0) return { filled: !1, code: `unavailable` };
   let Jn = await resolveSecret({ ref: Vn, origin: qn });
   if (!Jn.ok) return { filled: !1, code: Jn.code };
+  if (plan.mode === `single`) {
+    try {
+      await callOnElementSync<boolean>(xn, jn, FILL_SECRET_FIELD, FILL_SECRET_SEAL);
+      await fillElement(xn, jn, Jn.value);
+    } catch (Yn) {
+      throw redactValue(Yn, Jn.value);
+    }
+    return { filled: !0, origin: qn };
+  }
+  const want = plan.sizes.find((size) => splitSecretForBoxes(Jn.value, size) !== null);
+  const chars = want === void 0 ? null : splitSecretForBoxes(Jn.value, want);
+  if (want === void 0 || chars === null) return { filled: !1, code: `not_a_field` };
+  const frameSessionId = requireResolvedFrameSession(xn, jn);
   try {
-    await callOnElementSync<boolean>(xn, jn, FILL_SECRET_FIELD, FILL_SECRET_SEAL);
-    await fillElement(xn, jn, Jn.value);
+    const sealed = await callOnElementSync<{ ok: boolean }>(
+      xn,
+      jn,
+      FILL_SECRET_BOXES,
+      `seal`,
+      boxes ?? ``,
+      FILL_SECRET_SEAL,
+      want,
+      0,
+    );
+    if (!sealed.ok) return { filled: !1, code: `not_a_field` };
+    for (let index = 0; index < chars.length; index += 1) {
+      const focused = await callOnElementSync<{ ok: boolean }>(
+        xn,
+        jn,
+        FILL_SECRET_BOXES,
+        `focus`,
+        boxes ?? ``,
+        ``,
+        want,
+        index,
+      );
+      if (!focused.ok) return { filled: !1, code: `not_a_field` };
+      await xn.keyboard.type(chars[index] ?? ``, void 0, frameSessionId);
+    }
   } catch (Yn) {
-    throw redactValue(Yn, Jn.value);
+    throw redactValue(redactValue(Yn, Jn.value), chars.join(``));
   }
   return { filled: !0, origin: qn };
 }
@@ -4267,7 +4373,8 @@ function createLocatorClass() {
     }
     async fillSecret(xn: FillSecretOptions): Promise<FillSecretResult> {
       let jn = fillSecretRef(xn);
-      return await fillSecretElement(this.#e, await this.#r(), jn);
+      let boxes = fillSecretBoxes(xn);
+      return await fillSecretElement(this.#e, await this.#r(), jn, boxes);
     }
     async selectOption(xn: SelectOptionValue | SelectOptionValue[]) {
       let jn = await this.#r();
