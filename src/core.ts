@@ -56,6 +56,11 @@ import {
   resolveSecret,
 } from "./fill-secret.ts";
 import { holdSensitiveBlanking, type SensitiveBlankHold, withSensitiveBlanking } from "./sensitive-blank.ts";
+import {
+  annotatedScreenshot,
+  type AnnotatedScreenshotOptions,
+  type AnnotatedScreenshotResult,
+} from "./annotated-screenshot.ts";
 import type { DialogOpeningParams, DialogPolicy } from "./dialog-policy.ts";
 import type { ConsoleApiCalledEvent } from "./console-events.ts";
 import type { ExceptionThrownEvent } from "./page-events.ts";
@@ -7501,6 +7506,9 @@ function createOmOPageClass() {
           }
         },
       );
+    }
+    async annotatedScreenshot(xn: AnnotatedScreenshotOptions = {}): Promise<AnnotatedScreenshotResult> {
+      return await annotatedScreenshot(this, xn);
     }
     async snapshot(xn: SnapshotOptions = {}) {
       return await takeSnapshot(this.cdp, this.frameManager, xn);

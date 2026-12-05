@@ -89,6 +89,21 @@ test("the navigation catalog offers commit without promising a goto timeout", ()
   assert.ok(!Object.hasOwn(options.properties, "timeout"));
 });
 
+test("page.annotatedScreenshot schema exposes fullPage, clip, and maxElements", () => {
+  const schema = toolSchemas.find(({ name }) => name === "page.annotatedScreenshot");
+  assert.ok(schema);
+  assert.ok(schema.description.length <= 220);
+  const options = Reflect.get(schema.parameters.properties, "options");
+  assert.ok(options && "properties" in options);
+  assert.equal(Reflect.get(options.properties, "fullPage")?.type, "boolean");
+  const clip = Reflect.get(options.properties, "clip");
+  assert.equal(clip?.type, "object");
+  assert.deepEqual(clip?.required, ["x", "y", "width", "height"]);
+  const maxElements = Reflect.get(options.properties, "maxElements");
+  assert.equal(maxElements?.type, "integer");
+  assert.equal(maxElements?.default, 200);
+});
+
 test("toolSchemas are complete and lean", () => {
   assert.ok(Array.isArray(toolSchemas));
   assert.ok(toolSchemas.length >= 8);

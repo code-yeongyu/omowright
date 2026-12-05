@@ -78,6 +78,13 @@ export {
   selectors,
 } from "./core.ts";
 export type { FileInputPayload } from "./core.ts";
+export type {
+  AnnotatedElementBox,
+  AnnotatedElementRef,
+  AnnotatedScreenshotClip,
+  AnnotatedScreenshotOptions,
+  AnnotatedScreenshotResult,
+} from "./annotated-screenshot.ts";
 export { FileInputError } from "./file-input.ts";
 export type { FileInputErrorCode } from "./file-input.ts";
 export { NoBrowserError, appBrowserPrerequisites, launchAppBrowser } from "./app-browser.ts";

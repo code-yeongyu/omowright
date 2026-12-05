@@ -1,3 +1,4 @@
+import { annotatedScreenshotToolSchema } from "./annotated-screenshot.ts";
 import { inputToolSchemas } from "./input-tool-schemas.ts";
 import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
 import { routeToolSchemas } from "./route-tool-schemas.ts";
@@ -187,6 +188,7 @@ export const toolSchemas = [
     description: "Capture page image bytes (path, fullPage, clip, type, quality).",
     parameters: { type: "object", properties: { options: screenshotOptions } },
   },
+  annotatedScreenshotToolSchema,
   {
     name: "page.pdf",
     description:

@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Annotated Fixture</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #ffffff;
+        font-family: sans-serif;
+      }
+      nav {
+        display: flex;
+        gap: 24px;
+        margin-bottom: 16px;
+      }
+      .controls {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        margin-bottom: 24px;
+      }
+      button,
+      a,
+      input {
+        font-size: 16px;
+        padding: 10px 18px;
+      }
+      button {
+        background: #1d4ed8;
+        color: #ffffff;
+        border: none;
+      }
+      a {
+        display: inline-block;
+        background: #047857;
+        color: #ffffff;
+        text-decoration: none;
+      }
+      #hidden-btn {
+        display: none;
+      }
+      .spacer {
+        height: 1500px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Fixture Heading</h1>
+    <p>Non-interactive description paragraph.</p>
+    <nav aria-label="Primary links">
+      <a id="link-docs" href="#docs">Docs</a>
+      <a id="link-pricing" href="#pricing">Pricing</a>
+    </nav>
+    <div class="controls">
+      <button id="btn-save" type="button">Save</button>
+      <button id="btn-cancel" type="button">Cancel</button>
+      <button id="btn-delete" type="button">Delete</button>
+      <input id="input-search" type="text" aria-label="Search" value="" />
+      <button id="hidden-btn" type="button">Hidden</button>
+    </div>
+    <div class="spacer"></div>
+    <button id="btn-bottom" type="button">Bottom Action</button>
+  </body>
+</html>
