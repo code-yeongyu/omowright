@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import * as api from "../src/index.ts";
 import { compactSnapshot, snapshotTokens, toolSchemas } from "../src/llm.ts";
 
 const GITHUB_LIKE = JSON.stringify({
@@ -97,32 +99,37 @@ test("toolSchemas are complete and lean", () => {
     assert.equal(typeof schema.parameters, "object");
     assert.equal(schema.parameters.type, "object", `${schema.name} parameters.type`);
   }
-  const names = new Set(toolSchemas.map((s) => s.name));
-  for (const required of [
-    "page.snapshot",
-    "page.locator",
-    "page.goto",
-    "compactSnapshot",
-    "createNetworkSnoop",
-    "snoop.waitFor",
-    "snoop.popJson",
-    "snoop.summary",
-    "collectWhileScrolling",
-    "createTrace",
-    "trace.step",
-    "trace.stop",
-    "reconcileFrames",
-    "snapshotWithFrames",
-    "connectPipe.dialogPolicy",
-    "requestHuman",
-    "describeLayers",
-    "snapshotWithLayers",
-    "emulate",
-    "createRoutes",
-    "route.continue",
-    "route.fulfill",
-    "route.abort",
-  ]) {
-    assert.ok(names.has(required), `missing schema: ${required}`);
+});
+
+test("the documented kernel catalog and exported tool names agree in both directions", async () => {
+  const doc = await readFile(new URL("../TOOLS.md", import.meta.url), "utf8");
+  const section = /^### Kernel tool catalog\n([\s\S]*?)(?=^#{1,3} |$(?![\s\S]))/m.exec(doc)?.[1];
+  assert.ok(section, "missing kernel tool catalog");
+  const names = section
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .flatMap((line) => Array.from((line.split("|")[2] ?? "").matchAll(/`([^`]+)`/g), (match) => match[1]));
+  const actual = toolSchemas.map((tool) => tool.name);
+  assert.equal(new Set(actual).size, actual.length, "duplicate exported tool");
+  assert.deepEqual(names.toSorted(), actual.toSorted());
+});
+
+test("tool description calls resolve to tools, exported functions or the factory's return type", () => {
+  // These unqualified calls describe the object returned by the named factory.
+  // Type checking proves the member still exists independently of its spelling in the description.
+  const members = new Map<string, readonly string[]>([
+    ["createCua", ["getVisibleScreenshot"] satisfies (keyof ReturnType<typeof api.createCua>)[]],
+    ["createCaptcha", ["click", "drag", "readText"] satisfies (keyof ReturnType<typeof api.createCaptcha>)[]],
+    ["createRoutes", ["route"] satisfies (keyof ReturnType<typeof api.createRoutes>)[]],
+  ]);
+  const names = new Set(toolSchemas.map((tool) => tool.name));
+  for (const tool of toolSchemas) {
+    for (const [, name] of tool.description.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\(/g)) {
+      assert.ok(name);
+      assert.ok(
+        names.has(name) || typeof Reflect.get(api, name) === "function" || members.get(tool.name)?.includes(name),
+        `${tool.name}: unresolved reference ${name}`,
+      );
+    }
   }
 });
