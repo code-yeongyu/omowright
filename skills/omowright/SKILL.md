@@ -104,6 +104,10 @@ search runs, so leave it off when searching a large page.
 slow page and wastes itself on a fast one. Wait for the state you need, and start the
 wait before the action that causes it.
 
+The exception is a required elapsed interval, such as an explicit rate-limit
+window. The exported `sleep(ms, signal?)` accepts 0–10,000 integer milliseconds
+and can be cancelled. It does not indicate page readiness.
+
 | Waiting for | Call |
 | --- | --- |
 | Something appearing or changing in the page | `page.waitForFunction(fn, arg, { timeout })` (options are the THIRD argument), `page.locator(ref).waitFor({ state: "visible" })` |

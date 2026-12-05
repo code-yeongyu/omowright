@@ -357,6 +357,25 @@ loop; the module files next to it are implementation detail.
   `src/dialog-policy.js`: `normalizeDialogPolicy(policy)`,
   `resolveDialogAction(policy, dialogParams)`. See "Dialogs" below.
 
+## Browser artifacts and pacing
+
+- `createBrowserWorkspace(directory)` — **host setup**. Grant an existing private
+  artifact directory, separate from the browser profile. Pass the resulting
+  workspace to the calling kernel; do not let page content choose the root.
+  The host controls the directory and its parents. This helper is not an OS
+  sandbox for other code or processes running as the host.
+- `workspace.path.join(...parts)` — build a portable relative artifact name.
+- `workspace.fs.writeFile(name, data)` — atomically replace an artifact with
+  text or bytes, creating parent directories. `workspace.fs.readFile(name)`
+  returns its bytes. Absolute names, traversal and links are not accepted.
+- `display(imageBytes)` — the **calling kernel's** image sink. Pass it the
+  bytes from `page.screenshot({ type: "png" })` to render the image inline,
+  rather than printing base64. `AppBrowser.display` is the operating-system
+  display handle and is not this function.
+- `sleep(ms, signal?)` — wait for an explicit elapsed-time requirement, such
+  as rate-limit spacing. Integer milliseconds only, from 0 through 10,000;
+  abort rejects the wait. Use `page.waitForFunction` for page readiness.
+
 ## Attached engine (BrowserSkill)
 
 - `connectBrowserSkill({ name, browser, width, height, focused, home, sockPath,
