@@ -69,6 +69,11 @@ export class McpTransport {
     });
   }
 
+  /** True once the child exited, was stopped after a request that never answered, or close() ran. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   async ready(timeoutMs: number): Promise<AsideTransportInfo> {
     const init = await this.#request(
       "initialize",
@@ -201,7 +206,11 @@ export class McpTransport {
       const error = readProperty(message, "error");
       if (error) {
         const reason = optional(error, "message") ?? JSON.stringify(error);
-        pending.reject(new AsideReplError("repl_protocol", `aside mcp refused ${pending.method}: ${String(reason)}`));
+        pending.reject(
+          new AsideReplError("repl_protocol", `aside mcp refused ${pending.method}: ${String(reason)}`, {
+            stateLost: false,
+          }),
+        );
       } else pending.resolve(readProperty(message, "result"));
     }
   }

@@ -48,12 +48,23 @@ export interface AsideTransportInfo {
 export interface AsideReplErrorOptions {
   output?: string[];
   setup?: AsideOnboardReport;
+  stateLost?: boolean;
 }
 
 export interface AsideSessionOptions {
   callTimeoutMs?: number;
   protocol?: AsideReplProtocol;
   account?: string | null;
+  /** Starts a fresh CLI child after the current one died; without it a dead session stays closed. */
+  respawn?: () => Promise<AsideChildProcess>;
+  startTimeoutMs?: number;
+}
+
+export interface AsideWaitOptions {
+  /** How long waitFor() keeps checking; default 10 minutes. */
+  timeoutMs?: number;
+  /** Pause between checks; default 2 s. */
+  intervalMs?: number;
 }
 
 export interface AsideSnapshotOptions {

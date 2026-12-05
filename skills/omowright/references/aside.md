@@ -54,6 +54,31 @@ inside `run()`. There is no raw CDP (`page.context()` is undefined), so the
 omowright Page API, `compactSnapshot` and CUA do not apply; when the task needs
 them, use the next engine.
 
+## Long calls and human steps
+
+Aside itself ends any single REPL evaluation after 120 s. It answers with a
+misleading "Could not connect to Aside" error and resets the REPL, so `page`
+and globals are gone. It also cancels every timer an evaluation started once
+that evaluation ends, so no work started in one call keeps running after it.
+No client setting lifts this: keep each `run()` well under two minutes, and a
+call that runs into the limit fails with `repl_reset`.
+
+To wait for a person (a code that arrives by e-mail, an approval on a phone),
+wait across many short calls with `waitFor(check, { timeoutMs, intervalMs })`.
+It runs `check` as its own call every `intervalMs` (default 2 s) until the check
+returns a truthy value, and returns that value. `page` and globals stay between
+checks:
+
+```js
+// ... reach the page that asks for the code, then tell the user what to do ...
+await aside.waitFor('return !(await page.locator("input[name=code]").count());', {
+  timeoutMs: 15 * 60_000,
+});
+```
+
+If the check never passes, `waitFor` fails with `repl_timeout` (`stateLost:
+false`): the session and the page are still there.
+
 ## Working in the REPL
 
 - **Use the tab the user already has before opening one.** A session starts
@@ -88,7 +113,19 @@ user can take (install the app, or run the printed `aside login` command and
 approve the code in Aside). Relay that step; do not try another engine on the
 user's behalf without saying why.
 
-`repl_error` is the page code's own exception and the session stays usable.
-`repl_timeout` closes the session: connect again. `repl_start_timeout` and
+Every failed call carries `error.stateLost`: `false` means globals and `page`
+are as they were, `true` means they are gone (browser tabs stay open).
+
+- `repl_error` is the page code's own exception; the session stays usable.
+- `repl_timeout`: `waitFor` gave up; the session and its page are unchanged.
+- `repl_reset`: the REPL behind the session was lost. The call ran into Aside's
+  120 s limit, outlived `callTimeoutMs` (default 125 s), or the CLI exited or
+  stopped answering. omowright already reconnected, so the next call works:
+  attach your tab again (`listBrowserTabs()`, `attachBrowserTab(targetId)`)
+  and read the page before acting. The interrupted code is never repeated for
+  you.
+- `repl_closed`: you closed the session, or reconnecting failed: connect again.
+
+`repl_start_timeout` and
 `repl_unsupported_cli` name the CLI version; relay them with `aside update`.
 `aside_update_failed` is the update gate above.

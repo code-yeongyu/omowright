@@ -59,6 +59,11 @@ export class LineTransport {
     });
   }
 
+  /** True once the child exited, was stopped after a call that never answered, or close() ran. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   async ready(timeoutMs: number): Promise<AsideTransportInfo> {
     const banner = await this.#waitFor((pending) => pending.endsWith(PROMPT), timeoutMs, "repl_start_timeout");
     const info: AsideTransportInfo = {};
@@ -83,7 +88,10 @@ export class LineTransport {
     );
     const markerAt = output.findLastIndex((entry) => MARKER.test(entry));
     if (markerAt === -1)
-      throw new AsideReplError("repl_protocol", "aside repl answered without an [ok|error] marker", { output });
+      throw new AsideReplError("repl_protocol", "aside repl answered without an [ok|error] marker", {
+        output,
+        stateLost: false,
+      });
     const body = output.slice(0, markerAt);
     if (output[markerAt]?.startsWith("[error")) {
       throw new AsideReplError("repl_error", body.join("\n") || "aside repl reported an error", { output: body });
