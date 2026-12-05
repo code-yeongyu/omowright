@@ -60,14 +60,19 @@ test("an up-to-date CLI connects without running update", async () => {
   }
 });
 
-for (const [name, fake, detail] of [
-  ["exits non-zero", { FAKE_ASIDE_UPDATE: "fail" }, /could not download the release/],
-  ["installs nothing", { FAKE_ASIDE_UPDATE: "noop" }, /still reports 1\.26\.1107\.24/],
-  ["hangs past its time limit", { FAKE_ASIDE_UPDATE: "hang" }, /did not finish within 300 ms/],
+// Only a hanging CLI tests the time limit; a CLI that exits gets a budget no runner's process
+// start can use up, so the outcome under test never turns into a timeout (#437).
+const HANG_BUDGET_MS = 300;
+const EXIT_BUDGET_MS = 60_000;
+
+for (const [name, fake, detail, updateTimeoutMs] of [
+  ["exits non-zero", { FAKE_ASIDE_UPDATE: "fail" }, /could not download the release/, EXIT_BUDGET_MS],
+  ["installs nothing", { FAKE_ASIDE_UPDATE: "noop" }, /still reports 1\.26\.1107\.24/, EXIT_BUDGET_MS],
+  ["hangs past its time limit", { FAKE_ASIDE_UPDATE: "hang" }, /did not finish within 300 ms/, HANG_BUDGET_MS],
 ] as const) {
   test(`an update that ${name} refuses to connect with aside_update_failed`, async () => {
     using cli = fakeCli({ FAKE_ASIDE_LATEST: NEW, ...fake });
-    await assert.rejects(connectAside({ ...cli.options, updateTimeoutMs: 300 }), (error) => {
+    await assert.rejects(connectAside({ ...cli.options, updateTimeoutMs }), (error) => {
       assert.ok(error instanceof AsideReplError);
       assert.equal(error.code, "aside_update_failed");
       assert.match(error.message, new RegExp(`${OLD.replaceAll(".", "\\.")}.*${NEW.replaceAll(".", "\\.")}`));
@@ -81,13 +86,13 @@ for (const [name, fake, detail] of [
 
 // A CLI that cannot report its latest release still connects, but never silently: the
 // limitation travels on the session.
-for (const [name, fake] of [
-  ["has no `guide` command", { FAKE_ASIDE_NO_GUIDE: "1" }],
-  ["does not answer `guide` in time", { FAKE_ASIDE_GUIDE_HANG: "1" }],
+for (const [name, fake, updateCheckTimeoutMs] of [
+  ["has no `guide` command", { FAKE_ASIDE_NO_GUIDE: "1" }, EXIT_BUDGET_MS],
+  ["does not answer `guide` in time", { FAKE_ASIDE_GUIDE_HANG: "1" }, HANG_BUDGET_MS],
 ] as const) {
   test(`a CLI that ${name} connects and records why it was not checked`, async () => {
     using cli = fakeCli(fake);
-    const aside = await connectAside({ ...cli.options, updateCheckTimeoutMs: 300 });
+    const aside = await connectAside({ ...cli.options, updateCheckTimeoutMs });
     try {
       assert.equal(aside.cliUpdate.checked, false);
       assert.equal(aside.cliUpdate.current, OLD);
