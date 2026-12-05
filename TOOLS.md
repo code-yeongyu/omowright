@@ -176,7 +176,9 @@ running Chromium DevTools endpoint).
   `await page.waitForFunction(n => document.querySelector(".badge")?.textContent === String(n), 3)`.
 - `page.screenshot(options?)` — image bytes (path, fullPage, clip, type, quality).
 - `page.pdf(options?)` — PDF bytes (path, format, margin, printBackground).
-- `page.keyboard` / `page.mouse` — press, type, insertText / move, click, wheel.
+- `page.keyboard` — `press(key, options?)`, `type(text, options?)`, `insertText(text)`, `down(key)` and `up(key)`.
+- `page.mouse` — `move(x, y, options?)`, `click(x, y, options?)`, `dblclick(x, y, options?)`,
+  `down(options?)`, `up(options?)` and `wheel(deltaX, deltaY)`.
 - `page.on(event, listener)` / `page.off(event, listener)` /
   `page.waitForEvent(event, { timeout?, predicate? })` — page events; `on`
   returns an unsubscribe function. The accepted names are the exported

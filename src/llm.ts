@@ -1,3 +1,4 @@
+import { inputToolSchemas } from "./input-tool-schemas.ts";
 import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
 import { routeToolSchemas } from "./route-tool-schemas.ts";
 
@@ -91,6 +92,7 @@ export const toolSchemas = [
     parameters: { type: "object", properties: { targetId: { type: "string" } }, required: ["targetId"] },
   },
   ...navigationToolSchemas,
+  ...inputToolSchemas,
   {
     name: "page.snapshot",
     description:
