@@ -84,6 +84,7 @@ export { NoBrowserError, appBrowserPrerequisites, launchAppBrowser } from "./app
 export type { AppBrowser, AppBrowserOptions } from "./app-browser.ts";
 export { DisplayUnavailableError } from "./virtual-display.ts";
 export type { AppDisplay } from "./virtual-display.ts";
+export type { AppResource } from "./app-resource.ts";
 export { WEB_SCHEMES, blockExternalApps } from "./external-apps.ts";
 export { normalizeDialogPolicy, resolveDialogAction } from "./dialog-policy.ts";
 export { DEVICE_PRESETS, emulate } from "./emulate.ts";

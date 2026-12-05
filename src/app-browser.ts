@@ -1,5 +1,6 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { appResourceReader, type AppResource } from "./app-resource.ts";
 import { detectBrowsers } from "./bsk/browsers.ts";
 import type { BrowserConnection } from "./connection.ts";
 import { blockExternalApps } from "./external-apps.ts";
@@ -15,6 +16,8 @@ export interface AppBrowserOptions {
   readonly dir: string;
   /** Explicit app-owned subprofile. Omitting it keeps the existing `<dir>/profile` layout. */
   readonly profileName?: string;
+  /** Exact resource URLs the host permits this app to read with its browser session. Default: none. */
+  readonly readableUrls?: readonly string[];
   /** The Chromium-family binary to run; else the first installed Chrome-family browser. */
   readonly browserPath?: string | undefined;
   /** Run without a window (and without a display on Linux). Default false: a real, headed browser. */
@@ -36,6 +39,8 @@ export interface AppBrowser {
   /** The first tab, a regular omowright page: locators, snapshot, `setInputFiles`, and the rest. */
   readonly page: AppPage;
   readonly display: AppDisplay;
+  /** Read a granted resource in the current document's origin; cookies stay in Chromium. */
+  fetch(url: string): Promise<AppResource>;
   /** Closes the browser, then stops a virtual display started for it. */
   close(): Promise<void>;
 }
@@ -105,6 +110,7 @@ function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "di
  * browser keeps its own identity: no user agent or automation flag is set.
  */
 export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppBrowser> {
+  const readResource = appResourceReader(options.readableUrls ?? []);
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const dir = appStateDir(options);
@@ -142,7 +148,7 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       storageRoot: profile,
     });
     const page = await connection.newTab(options.url ?? "about:blank");
-    return { connection, page, display, close };
+    return { connection, page, display, close, fetch: (url) => readResource(page, url) };
   } catch (error) {
     await close();
     throw error;
