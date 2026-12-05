@@ -1,4 +1,5 @@
 import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
+import { routeToolSchemas } from "./route-tool-schemas.ts";
 
 const SNAPSHOT_PARSE_ERROR = "compactSnapshot expected a snapshot() result (JSON string or {tree, refs} object)";
 
@@ -291,31 +292,5 @@ export const toolSchemas = [
       "Install page request interception; Fetch.enable is sent only on the first route(); interception is fingerprintable, keep it off by default.",
     parameters: { type: "object", properties: { page: {} }, required: ["page"] },
   },
-  {
-    name: "route.continue",
-    description: "Continue an intercepted request, optionally overriding url, method, headers, or postData.",
-    parameters: {
-      type: "object",
-      properties: { url: { type: "string" }, method: { type: "string" }, headers: { type: "object" }, postData: {} },
-    },
-  },
-  {
-    name: "route.fulfill",
-    description:
-      "Fulfill an intercepted request with {status,headers,contentType,body} instead of hitting the network.",
-    parameters: {
-      type: "object",
-      properties: {
-        status: { type: "number" },
-        headers: { type: "object" },
-        contentType: { type: "string" },
-        body: {},
-      },
-    },
-  },
-  {
-    name: "route.abort",
-    description: "Abort an intercepted request with a CDP errorReason (defaults to Failed).",
-    parameters: { type: "object", properties: { reason: { type: "string" } } },
-  },
+  ...routeToolSchemas,
 ];
