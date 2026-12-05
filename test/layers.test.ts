@@ -9,6 +9,7 @@ import { connectPipe, createAgentTabs } from "../src/index.ts";
 import { describeLayers, layersHeader, snapshotWithLayers } from "../src/layers.ts";
 import type { LayersResult } from "../src/layers.ts";
 import { removeTreeSync } from "./fixtures/remove-tree.ts";
+import { verifyAnnotatedScreenshot } from "./fixtures/annotated-screenshot-assertions.ts";
 
 function findHeadlessShell() {
   const candidates = globSync(
@@ -41,7 +42,7 @@ function startFixtureServer(): Promise<FixtureServer> {
   const server = createServer((req, res) => {
     const [pathname = ""] = (req.url ?? "/").split("?");
     const name = path.basename(pathname);
-    if (!name.startsWith("layers-")) {
+    if (!name.startsWith("layers-") && name !== "annotated-screenshot.html") {
       res.writeHead(404);
       res.end("not found");
       return;
@@ -161,6 +162,8 @@ test(
       await page.goto(fixtures.urlFor("layers-toast.html"));
       const toastLayers = await describeLayers(page);
       assert.equal(toastLayers.blocking, null, "a toast must not register as a blocking layer");
+
+      await verifyAnnotatedScreenshot(page, fixtures.urlFor("annotated-screenshot.html"));
     } finally {
       await launched?.cleanup();
       await fixtures.close();

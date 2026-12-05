@@ -23,7 +23,7 @@ on returned objects. Those are not independently registered kernel tools.
 | --- | --- |
 | Tabs | `newTab`, `listTargets`, `attachPage` |
 | Navigation and waits | `page.goto`, `page.waitForLoadState`, `page.waitForURL`, `page.waitForFunction`, `page.waitForRequest`, `page.waitForResponse` |
-| Page reads | `page.snapshot`, `compactSnapshot`, `page.evaluate`, `page.screenshot`, `page.pdf` |
+| Page reads | `page.snapshot`, `compactSnapshot`, `page.evaluate`, `page.screenshot`, `page.annotatedScreenshot`, `page.pdf` |
 | Locators | `page.locator`, `page.getByRole`, `page.getByText`, `page.getByLabel`, `page.getByPlaceholder`, `page.getByAltText`, `page.getByTitle`, `page.getByTestId` |
 | Input | `page.keyboard.down`, `page.keyboard.up`, `page.keyboard.press`, `page.keyboard.type`, `page.keyboard.insertText`, `page.mouse.move`, `page.mouse.down`, `page.mouse.up`, `page.mouse.click`, `page.mouse.dblclick`, `page.mouse.wheel` |
 | Field references | `page.fillSecret`, `locator.fillSecret` |
@@ -213,6 +213,7 @@ on returned objects. Those are not independently registered kernel tools.
   carries the function source cut at 200 characters). Example:
   `await page.waitForFunction(n => document.querySelector(".badge")?.textContent === String(n), 3)`.
 - `page.screenshot(options?)` — image bytes (path, fullPage, clip, type, quality).
+- `page.annotatedScreenshot(options?)` — PNG screenshot `Buffer` with numbered boxes over each interactive element matching `page.snapshot()` refs from the same call, leaving the DOM unchanged. Returns `{ png, refs: [{ ref, role, name, box: { x, y, width, height } }] }`. Options: `fullPage` (boolean), `clip` (`{ x, y, width, height }`), `maxElements` (default `200`).
 - `page.pdf(options?)` — PDF bytes (path, format, margin, printBackground).
 - `page.keyboard` — `press(key, options?)`, `type(text, options?)`, `insertText(text)`, `down(key)` and `up(key)`.
 - `page.mouse` — `move(x, y, options?)`, `click(x, y, options?)`, `dblclick(x, y, options?)`,
