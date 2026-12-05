@@ -82,6 +82,68 @@ export function snapshotTokens(snapshot: unknown) {
 
 export const toolSchemas = [
   {
+    name: "display",
+    description:
+      "Calling kernel only: render image bytes inline for the caller. Pass a PNG from page.screenshot(); this is not the operating-system display handle.",
+    parameters: {
+      type: "object",
+      properties: {
+        imageBytes: {
+          not: {},
+          description: "Kernel handle: a Buffer or Uint8Array containing image bytes, not a JSON string.",
+        },
+      },
+      required: ["imageBytes"],
+    },
+  },
+  {
+    name: "workspace.path.join",
+    description: "Join relative artifact path components inside the host-granted workspace.",
+    parameters: {
+      type: "object",
+      properties: {
+        parts: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          description: "Spread these components as positional arguments.",
+        },
+      },
+      required: ["parts"],
+    },
+  },
+  {
+    name: "workspace.fs.writeFile",
+    description:
+      "Write text or bytes under a host-granted artifact directory. Absolute paths, traversal and links are refused.",
+    parameters: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        data: { type: "string", description: "Text, or a live Uint8Array in the kernel." },
+      },
+      required: ["name", "data"],
+    },
+  },
+  {
+    name: "workspace.fs.readFile",
+    description: "Read a regular artifact file as a Buffer. The name is relative to the host-granted workspace.",
+    parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+  },
+  {
+    name: "sleep",
+    description:
+      "Pause for an explicit elapsed-time requirement only, never page readiness. An aborted signal rejects the wait.",
+    parameters: {
+      type: "object",
+      properties: {
+        ms: { type: "integer", minimum: 0, maximum: 10000 },
+        signal: { not: {}, description: "Optional live AbortSignal in the kernel." },
+      },
+      required: ["ms"],
+    },
+  },
+  {
     name: "newTab",
     description: "Open a tab and return its page. Waits for interactivity.",
     parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },

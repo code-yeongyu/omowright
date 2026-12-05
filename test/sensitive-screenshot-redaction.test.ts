@@ -2,8 +2,11 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import path from "node:path";
+import { createBrowserWorkspace } from "../src/browser-workspace.ts";
 import { type DecodedPng, decodePng, isColor, pixel } from "./fixtures/png.ts";
 import { sensitiveBlankInjectExpression, sensitiveBlankRemoveExpression } from "../src/sensitive-blank.ts";
 import {
@@ -671,3 +674,25 @@ test(
     }
   },
 );
+
+test("a workspace delivers the browser's PNG bytes intact to the calling kernel", { skip }, async () => {
+  const page = await openTab();
+  const dir = await mkdtemp(path.join(tmpdir(), "browser-png-"));
+  try {
+    const ws = await createBrowserWorkspace(dir);
+    await page.setContent("<main>Workspace screenshot</main>");
+    await page.setViewportSize({ width: 320, height: 120 });
+    const png = await page.screenshot({ type: "png" });
+    await ws.fs.writeFile("page.png", png);
+    const image = await ws.fs.readFile("page.png");
+    assert.deepEqual(image, png);
+    assert.equal(image.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+    assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [320, 120]);
+  } finally {
+    try {
+      await page.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+});

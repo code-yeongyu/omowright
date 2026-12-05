@@ -46,7 +46,8 @@ await aside.close(); // ALWAYS, in finally
 
 `run(code)` executes Playwright-style JavaScript in Aside's REPL scope (`page`,
 `tabs`, `openTab`, `closeTab`, `snapshot`, `listBrowserTabs`,
-`attachBrowserTab`, `attachActiveBrowserTab`, `annotatedScreenshot`) and resolves with the JSON value the code returns; return
+`attachBrowserTab`, `attachActiveBrowserTab`, `annotatedScreenshot`,
+`keepTab`, `display`, `setViewportSize`, `sleep`) and resolves with the JSON value the code returns; return
 plain data, never a handle. `runWithLogs(code)` also returns console output.
 Refs from `snapshot()` are Aside refs: use them only with `page.locator(ref)`
 inside `run()`. There is no raw CDP (`page.context()` is undefined), so the
