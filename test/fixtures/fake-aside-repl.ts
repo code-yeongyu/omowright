@@ -15,6 +15,8 @@
 // call fails with Aside's "Could not connect" text and the REPL starts over with fresh globals.
 // As in Aside, every timer an evaluation started is cancelled when that evaluation ends.
 // `exitCli(code)` ends the CLI mid-call; `freeze()` blocks it so it never answers again.
+// `resetRepl()` starts a fresh REPL once the current evaluation ends; `cliDown(n)` makes the CLI fail
+// the answer of this and the next n - 1 evaluations with Aside's "Could not connect" text.
 import { createInterface } from "node:readline";
 import vm from "node:vm";
 import { handleUpdateCommands, installedVersion } from "./fake-aside-update.ts";
@@ -83,9 +85,17 @@ const EVAL_LIMIT_MS = Number(process.env["FAKE_ASIDE_EVAL_LIMIT_MS"] ?? 0);
 const LIMIT_TEXT =
   "Could not connect to Aside at http://127.0.0.1:21420. Check the browser and local network permissions.";
 const evalTimers = new Set<ReturnType<typeof setTimeout>>();
+let resetAfterEval = false;
+let failedAnswers = 0;
 const makeContext = () =>
   vm.createContext({
     exitCli: (code: number) => process.exit(code),
+    resetRepl: () => {
+      resetAfterEval = true;
+    },
+    cliDown: (count: number) => {
+      failedAnswers = count;
+    },
     freeze: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0),
     setTimeout: (run: () => void, ms: number) => {
       const timer = setTimeout(() => {
@@ -135,7 +145,7 @@ const makeContext = () =>
   });
 const tabs: FakeTab[] = [];
 let context = makeContext();
-const evaluate = async (code: string): Promise<unknown> => {
+const runEvaluation = async (code: string): Promise<unknown> => {
   let limit: ReturnType<typeof setTimeout> | undefined;
   try {
     const run = vm.runInContext(`(async () => { ${code}\n })()`, context);
@@ -151,7 +161,19 @@ const evaluate = async (code: string): Promise<unknown> => {
     clearTimeout(limit);
     for (const timer of evalTimers) clearTimeout(timer);
     evalTimers.clear();
+    if (resetAfterEval) {
+      resetAfterEval = false;
+      context = makeContext();
+    }
   }
+};
+const evaluate = async (code: string): Promise<unknown> => {
+  const value = await runEvaluation(code);
+  if (failedAnswers > 0) {
+    failedAnswers -= 1;
+    throw new Error(LIMIT_TEXT);
+  }
+  return value;
 };
 const errorText = (error: unknown) => String(field(error, "message") ?? error);
 

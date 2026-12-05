@@ -101,6 +101,10 @@ export class AsideSession {
     check: string,
     { timeoutMs = DEFAULT_WAIT_TIMEOUT_MS, intervalMs = DEFAULT_WAIT_INTERVAL_MS }: AsideWaitOptions = {},
   ): Promise<unknown> {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
+      throw new RangeError(`waitFor() needs a finite timeoutMs of 0 or more, got ${timeoutMs}`);
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0)
+      throw new RangeError(`waitFor() needs a finite intervalMs above 0, got ${intervalMs}`);
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const value = await this.run(check);
@@ -154,11 +158,14 @@ export class AsideSession {
       if (!(error instanceof AsideReplError) || error.code !== "repl_error") throw error;
       throw await this.#afterCliError(error, tag);
     }
-    this.#hasState = true;
     const reportAt = output.findIndex((entry) => entry.startsWith(tag));
     const logs = output.filter((_, at) => at !== reportAt);
     if (reportAt === -1)
-      throw new AsideReplError("repl_no_result", "aside repl finished the call without a result line", { output });
+      throw new AsideReplError("repl_no_result", "aside repl finished the call without a result line", {
+        output,
+        stateLost: false,
+      });
+    this.#hasState = true;
     const report = parseCallReport(output[reportAt]?.slice(tag.length) ?? "");
     switch (report.kind) {
       case "value":
@@ -182,7 +189,14 @@ export class AsideSession {
   }
 
   async #afterCliError(error: AsideReplError, tag: string): Promise<AsideReplError> {
-    const answer = await this.#evaluate(stateProbeLine(this.#marker, tag), tag, STATE_PROBE_TIMEOUT_MS);
+    let answer: string[];
+    try {
+      answer = await this.#evaluate(stateProbeLine(this.#marker, tag), tag, STATE_PROBE_TIMEOUT_MS);
+    } catch {
+      // The probe failed too (the CLI lost the Aside app): nothing says the state survived.
+      this.#hasState = false;
+      return new AsideReplError(error.code, error.message, { output: error.output, stateLost: true });
+    }
     if (answer.includes(`${tag}kept`))
       return new AsideReplError("repl_error", error.message, { output: error.output, stateLost: false });
     this.#hasState = false;
@@ -201,9 +215,15 @@ export class AsideSession {
     try {
       return await this.#transport.call(line, { tag, timeoutMs });
     } catch (error) {
-      if (this.#closed || !this.#transport.closed || !(error instanceof AsideReplError)) throw error;
+      if (!(error instanceof AsideReplError)) throw error;
+      if (this.#closed) throw this.#closedDuring(error.message, error.output);
+      if (!this.#transport.closed) throw error;
       throw await this.#reconnect(error, true);
     }
+  }
+
+  #closedDuring(what: string, output: string[]): AsideReplError {
+    return new AsideReplError("repl_closed", `${what}; the session was closed`, { output, stateLost: true });
   }
 
   async #reconnect(cause: AsideReplError | null, mayHaveRun: boolean): Promise<AsideReplError> {
@@ -217,8 +237,14 @@ export class AsideSession {
       });
     // Reap the old child first: one stopped after a call that never answered may ignore SIGTERM.
     await this.#transport.close();
+    if (this.#closed) return this.#closedDuring(what, output);
     try {
       this.#transport = this.#transportFor(await this.#respawn());
+      // close() ran while the child started: close() may have reached only the old transport.
+      if (this.#closed) {
+        await this.#transport.close();
+        return this.#closedDuring(what, output);
+      }
       await this.#transport.ready(this.#startTimeoutMs);
     } catch (error) {
       await this.#transport.close();
@@ -228,7 +254,10 @@ export class AsideSession {
         stateLost: true,
       });
     }
-    if (this.#closed) await this.#transport.close();
+    if (this.#closed) {
+      await this.#transport.close();
+      return this.#closedDuring(what, output);
+    }
     return new AsideReplError(
       "repl_reset",
       `${what}. omowright started a new Aside REPL session: globals and \`page\` are gone, browser tabs stay open. ${mayHaveRun ? "The interrupted call may have acted on the page; check it before repeating the call." : "The call did not run."}`,

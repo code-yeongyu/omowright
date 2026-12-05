@@ -120,6 +120,54 @@ for (const cli of CLIS) {
     });
   }
 
+  // A REPL reset between calls is caught before the next call runs: running it on a blank REPL
+  // would act on the page without the state the caller set up.
+  test(`[${cli.name}] a REPL reset between calls fails the next call before it runs, then the session works`, async () => {
+    const aside = await connect();
+    try {
+      await aside.run("globalThis.omowKept = 5;\nreturn null;");
+      assert.equal(await aside.run("resetRepl();\nreturn 1;"), 1);
+      await assert.rejects(aside.run("globalThis.omowRan = true;\nreturn 2;"), (error) => {
+        assert.ok(error instanceof AsideReplError);
+        assert.equal(error.code, "repl_reset");
+        assert.equal(error.stateLost, true);
+        assert.match(error.message, /did not run/);
+        return true;
+      });
+      assert.deepEqual(await aside.run("return [globalThis.omowKept ?? null, globalThis.omowRan ?? null]"), [
+        null,
+        null,
+      ]);
+    } finally {
+      await aside.close();
+    }
+  });
+
+  // #313 review: when the CLI itself fails an evaluation, one probe decides stateLost. A probe that
+  // fails too must not leave the answer unknown: the call keeps the CLI's error, with stateLost true.
+  if (cli.env["FAKE_ASIDE_CLI"])
+    for (const [label, failures, stateLost] of [
+      ["the REPL kept its state", 1, false],
+      ["the state probe fails too", 2, true],
+    ] as const) {
+      test(`[${cli.name}] the CLI fails an evaluation and ${label}: repl_error with stateLost ${stateLost}`, async () => {
+        const aside = await connect();
+        try {
+          await aside.run("globalThis.omowKept = 5;\nreturn null;");
+          await assert.rejects(aside.run(`cliDown(${failures});\nreturn 1;`), (error) => {
+            assert.ok(error instanceof AsideReplError);
+            assert.equal(error.code, "repl_error");
+            assert.equal(error.stateLost, stateLost);
+            assert.match(error.message, /Could not connect to Aside/);
+            return true;
+          });
+          assert.equal(await aside.run("return globalThis.omowKept"), 5);
+        } finally {
+          await aside.close();
+        }
+      });
+    }
+
   // #313: a human step outlasts the CLI's evaluation limit. waitFor() checks in short calls until
   // the check passes, so the page and globals stay; when it gives up, the session is still usable.
   test(`[${cli.name}] waitFor outlasts the CLI's evaluation limit, keeps globals and times out cleanly`, async () => {
@@ -135,6 +183,8 @@ for (const cli of CLIS) {
         { timeoutMs: 10_000, intervalMs: 100 },
       );
       assert.equal(code, "code-5");
+      await assert.rejects(aside.waitFor("return 1;", { intervalMs: Number.NaN }), RangeError);
+      await assert.rejects(aside.waitFor("return 1;", { timeoutMs: Number.POSITIVE_INFINITY }), RangeError);
       await assert.rejects(aside.waitFor("return false;", { timeoutMs: 400, intervalMs: 100 }), (error) => {
         assert.ok(error instanceof AsideReplError);
         assert.equal(error.code, "repl_timeout");
@@ -208,6 +258,66 @@ test("aside mcp server requests are answered and never settle the pending call",
 });
 
 // close() must not leave an `aside mcp` running, even one that ignores SIGTERM after a call timed out.
+// #313 review: when no fresh CLI can be started, the call says the session is closed and state lost;
+// close() during a reconnect leaves no CLI behind and the call reports repl_closed, not a reset.
+test("a reconnect that cannot start the CLI fails the call with repl_closed and stateLost", async () => {
+  let spawns = 0;
+  const aside = await connectAside({
+    asideCommand,
+    env: cliEnv({ FAKE_ASIDE_CLI: "1.26.1107.24" }),
+    spawn: (command, args, options) => {
+      if (args.at(-1) === "mcp" && ++spawns > 1)
+        return spawnChild(path.join(path.dirname(FAKE), "no-such-aside"), args, options);
+      return spawnChild(command, args, options);
+    },
+  });
+  try {
+    await assert.rejects(aside.run("exitCli(3);\nreturn 1;"), (error) => {
+      assert.ok(error instanceof AsideReplError);
+      assert.equal(error.code, "repl_closed");
+      assert.equal(error.stateLost, true);
+      assert.match(error.message, /reconnecting to Aside failed/);
+      return true;
+    });
+  } finally {
+    await aside.close();
+  }
+});
+
+test("close() during a reconnect reports repl_closed and leaves no CLI running", async () => {
+  const children: ChildProcess[] = [];
+  let closing: Promise<void> | undefined;
+  let aside: Awaited<ReturnType<typeof connectAside>> | undefined;
+  aside = await connectAside({
+    asideCommand,
+    env: cliEnv({ FAKE_ASIDE_CLI: "1.26.1107.24" }),
+    spawn: (command, args, options) => {
+      const child = spawnChild(command, args, options);
+      if (args.at(-1) === "mcp") {
+        children.push(child);
+        if (children.length === 2) closing = aside?.close();
+      }
+      return child;
+    },
+  });
+  try {
+    await assert.rejects(aside.run("exitCli(3);\nreturn 1;"), (error) => {
+      assert.ok(error instanceof AsideReplError);
+      assert.equal(error.code, "repl_closed");
+      assert.equal(error.stateLost, true);
+      return true;
+    });
+    await closing;
+    assert.equal(children.length, 2);
+    for (const { pid } of children) {
+      assert.ok(pid !== undefined);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    }
+  } finally {
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+});
+
 test("close() after a call timeout ends an aside mcp that ignores SIGTERM", { timeout: 15_000 }, async () => {
   const children: ChildProcess[] = [];
   const aside = await connectAside({
