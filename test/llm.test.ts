@@ -76,6 +76,17 @@ test("snapshotTokens reports bytes and token estimate", () => {
   assert.equal(estTokens, Math.ceil(bytes / 4));
 });
 
+// A schema-driven caller must be able to select commit for a content-free page (#420).
+test("the navigation catalog offers commit without promising a goto timeout", () => {
+  const goto = toolSchemas.find(({ name }) => name === "page.goto");
+  assert.ok(goto);
+  const options = Reflect.get(goto.parameters.properties, "options");
+  assert.ok(options && "properties" in options);
+  const states = Reflect.get(options.properties, "waitUntil");
+  assert.ok(states?.enum.includes("commit"));
+  assert.ok(!Object.hasOwn(options.properties, "timeout"));
+});
+
 test("toolSchemas are complete and lean", () => {
   assert.ok(Array.isArray(toolSchemas));
   assert.ok(toolSchemas.length >= 8);
