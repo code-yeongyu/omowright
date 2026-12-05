@@ -15,14 +15,15 @@ running Chromium DevTools endpoint).
 - `newTab(url)` — open a tab, waits for interactivity, returns page.
 - `listTargets()` — list open tabs (id, type, url, title).
 - `attachPage(targetId)` — attach an existing tab.
-- `page.goto(url)` — navigate; resolves when interactive with the main-frame
+- `page.goto(url, { waitUntil? }?)` — navigate; resolves when interactive by default with the main-frame
   document response (the final hop after redirects), or `null` for a
   same-document navigation such as a `#hash` change. `page.reload()`,
   `page.goBack()` and `page.goForward()` resolve the same way once the new
   document is active (they do not wait for `load`), and `null` when there is
   no history entry (also `null` when the transport emits no network events).
   The response is the object described under `page.on("request" | "response")`;
-  its body stays readable after the call.
+  its body stays readable after the call. `waitUntil` accepts `commit`,
+  `domcontentloaded`, `load`, `networkidle`, `interactive` or `stable`.
 - `page.waitForURL(url, { timeout?, waitUntil? })` — wait until the page URL
   matches a Playwright glob (`**` crosses `/`, `*` does not, `{a,b}` is a
   choice, `?` is a literal question mark), a RegExp, or a predicate
@@ -32,6 +33,7 @@ running Chromium DevTools endpoint).
   wait for those document events; `networkidle` waits until no request has been
   in flight for 500 ms (requests already running when the wait starts are not
   seen); `interactive` (default) and `stable` use the `goto` readiness probe.
+  `commit` returns immediately.
 - `page.setContent(html, { waitUntil, timeout })` — replace the document with
   `html`; waits for `load` by default (`domcontentloaded`, `networkidle`,
   `commit`), timeout 30000ms (0 disables it).

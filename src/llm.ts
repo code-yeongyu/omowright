@@ -1,3 +1,5 @@
+import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
+
 const SNAPSHOT_PARSE_ERROR = "compactSnapshot expected a snapshot() result (JSON string or {tree, refs} object)";
 
 export interface SnapshotDiff {
@@ -87,11 +89,7 @@ export const toolSchemas = [
     description: "Attach to an existing tab by targetId from listTargets().",
     parameters: { type: "object", properties: { targetId: { type: "string" } }, required: ["targetId"] },
   },
-  {
-    name: "page.goto",
-    description: "Navigate the page; resolves when the page looks interactive.",
-    parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
-  },
+  ...navigationToolSchemas,
   {
     name: "page.snapshot",
     description:
