@@ -71,10 +71,7 @@ for (const mode of ["line close", "line timeout", "failed line connect", "failed
             session.run("await new Promise(() => {});"),
             (error) => error instanceof AsideReplError && error.code === "repl_timeout",
           );
-          await assert.rejects(
-            session.run("return 1"),
-            (error) => error instanceof AsideReplError && error.code === "repl_closed",
-          );
+          assert.equal(await session.run("return 1"), 1);
         }
         await Promise.race([
           session.close(),

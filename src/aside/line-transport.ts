@@ -59,6 +59,11 @@ export class LineTransport {
     });
   }
 
+  /** True once the child exited, was stopped after a call that never answered, or close() ran. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   async ready(timeoutMs: number): Promise<AsideTransportInfo> {
     const banner = await this.#waitFor((pending) => pending.endsWith(PROMPT), timeoutMs, "repl_start_timeout");
     const info: AsideTransportInfo = {};

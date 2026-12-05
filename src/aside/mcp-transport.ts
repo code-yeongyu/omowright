@@ -69,6 +69,11 @@ export class McpTransport {
     });
   }
 
+  /** True once the child exited, was stopped after a request that never answered, or close() ran. */
+  get closed(): boolean {
+    return this.#closed;
+  }
+
   async ready(timeoutMs: number): Promise<AsideTransportInfo> {
     const init = await this.#request(
       "initialize",

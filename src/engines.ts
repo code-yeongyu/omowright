@@ -1,4 +1,5 @@
-import { AsideReplError, connectAside } from "./aside/session.ts";
+import { connectAside } from "./aside/connect.ts";
+import { AsideReplError } from "./aside/session.ts";
 import type { ConnectAsideOptions } from "./aside/session-types.ts";
 import { connectEgo } from "./ego/client.ts";
 import type { ConnectEgoOptions } from "./ego/bindings.ts";

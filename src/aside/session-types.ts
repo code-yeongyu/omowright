@@ -48,12 +48,18 @@ export interface AsideTransportInfo {
 export interface AsideReplErrorOptions {
   output?: string[];
   setup?: AsideOnboardReport;
+  stateLost?: boolean;
 }
 
 export interface AsideSessionOptions {
   callTimeoutMs?: number;
+  /** The Aside CLI's limit on one REPL evaluation; default 120 s. Calls wait in slices below it. */
+  replEvalLimitMs?: number;
   protocol?: AsideReplProtocol;
   account?: string | null;
+  /** Starts a fresh CLI child after the current one died; without it a dead session stays closed. */
+  respawn?: () => Promise<AsideChildProcess>;
+  startTimeoutMs?: number;
 }
 
 export interface AsideSnapshotOptions {
@@ -79,7 +85,10 @@ export interface ConnectAsideOptions {
   env?: NodeJS.ProcessEnv;
   home?: string;
   startTimeoutMs?: number;
+  /** How long one run() may take, across as many CLI evaluations as it needs; default 125 s. */
   callTimeoutMs?: number;
+  /** The Aside CLI's limit on one REPL evaluation; default 120 s. */
+  replEvalLimitMs?: number;
   spawn?: AsideSpawn;
 }
 
