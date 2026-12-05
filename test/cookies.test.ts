@@ -7,6 +7,7 @@ import path from "node:path";
 import { BrowserContext } from "../src/browser-context.ts";
 import type { BrowserCookie } from "../src/cookies.ts";
 import { connectPipe, createAgentTabs, injectCookies, sanitizeCookies } from "../src/index.ts";
+import { verifyContextCookiesHttpOnlyContract } from "./fixtures/context-cookies-assertions.ts";
 import { removeTreeSync } from "./fixtures/remove-tree.ts";
 
 function findHeadlessShell() {
@@ -141,6 +142,7 @@ test(
       );
       await context.clearCookies();
       assert.deepEqual(await context.cookies(), []);
+      await verifyContextCookiesHttpOnlyContract(page, context);
     });
   },
 );

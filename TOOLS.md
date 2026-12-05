@@ -28,7 +28,7 @@ on returned objects. Those are not independently registered kernel tools.
 | Input | `page.keyboard.down`, `page.keyboard.up`, `page.keyboard.press`, `page.keyboard.type`, `page.keyboard.insertText`, `page.mouse.move`, `page.mouse.down`, `page.mouse.up`, `page.mouse.click`, `page.mouse.dblclick`, `page.mouse.wheel` |
 | Field references | `page.fillSecret`, `locator.fillSecret` |
 | Viewport and page helpers | `page.setViewportSize`, `emulate`, `createCua`, `createCaptcha`, `describeLayers`, `snapshotWithLayers` |
-| Browser helpers | `createChromeApi`, `injectCookies`, `connectPipe.dialogPolicy`, `requestHuman`, `reconcileFrames`, `snapshotWithFrames` |
+| Browser helpers | `createChromeApi`, `context.cookies`, `injectCookies`, `connectPipe.dialogPolicy`, `requestHuman`, `reconcileFrames`, `snapshotWithFrames` |
 | Network observation | `createNetworkSnoop`, `snoop.waitFor`, `snoop.popJson`, `snoop.summary`, `collectWhileScrolling` |
 | Trace | `createTrace`, `trace.step`, `trace.stop` |
 | Request fixtures | `page.route`, `page.unroute`, `page.unrouteAll`, `route.request`, `route.fallback`, `route.continue`, `route.fulfill`, `route.abort`, `createRoutes` |
@@ -158,7 +158,7 @@ on returned objects. Those are not independently registered kernel tools.
   - `context.cookies(urls?)` — all cookies, or those affecting a URL string or
     array of URLs. Returns `{ name, value, domain, path, expires, httpOnly,
     secure, sameSite, partitionKey? }`; `expires` is Unix seconds (`-1` for a
-    session cookie).
+    session cookie), and values include `HttpOnly` session cookies.
   - `context.addCookies(cookies)` — each cookie requires `name`, `value` and
     either `url` or both `domain` and `path`. Optional fields: `expires`,
     `httpOnly`, `secure`, `sameSite` (`"Strict"`, `"Lax"`, `"None"`) and
