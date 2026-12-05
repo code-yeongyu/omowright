@@ -375,4 +375,10 @@ export const toolSchemas = [
     parameters: { type: "object", properties: { page: pageHandle }, required: ["page"] },
   },
   ...routeToolSchemas,
+  {
+    name: "app.fetch",
+    description:
+      "GET a host-granted resource in the current standard app browser origin. Cookies remain in the browser. Returns status, contentType and body bytes; redirects are refused.",
+    parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+  },
 ];

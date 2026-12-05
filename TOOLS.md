@@ -74,6 +74,13 @@ running Chromium DevTools endpoint).
   one leaves the other open; reopening the same name reuses its state. Supply
   a private app-owned `dir`; no profile discovery, copying or account creation
   takes place. Omit `profileName` to keep using `<dir>/profile`.
+- `app.fetch(url)` — read a resource in the standard app browser's current
+  document origin. The host supplies exact absolute `readableUrls` when it
+  launches the app (none by default). Relative inputs resolve against the
+  page URL. Chromium sends its own same-origin cookies; the kernel receives
+  `{ status, contentType, body }`, not cookie values. GET only, no redirects,
+  15-second deadline and an 8 MiB response limit. `body` is a Buffer, also
+  for non-2xx responses. Grant only resources the caller should be able to read.
 - `page.getByRole(role, options?)`, `getByText(text, { exact })`,
   `getByLabel(text, { exact })`, `getByPlaceholder(text, { exact })`,
   `getByAltText(text, { exact })`, `getByTitle(text, { exact })`,
