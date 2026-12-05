@@ -12,6 +12,31 @@ running Chromium DevTools endpoint).
 
 ## Tools
 
+### Kernel tool catalog
+
+These are the names published in `toolSchemas`. A name describes a kernel
+operation; it does not grant access to a browser or a host path. The reference
+after the table also describes host setup, JavaScript-only APIs and methods
+on returned objects. Those are not independently registered kernel tools.
+
+| Use | Registered names |
+| --- | --- |
+| Tabs | `newTab`, `listTargets`, `attachPage` |
+| Navigation and waits | `page.goto`, `page.waitForLoadState`, `page.waitForURL`, `page.waitForFunction`, `page.waitForRequest`, `page.waitForResponse` |
+| Page reads | `page.snapshot`, `compactSnapshot`, `page.evaluate`, `page.screenshot`, `page.pdf` |
+| Locators | `page.locator`, `page.getByRole`, `page.getByText`, `page.getByLabel`, `page.getByPlaceholder`, `page.getByAltText`, `page.getByTitle`, `page.getByTestId` |
+| Input | `page.keyboard.down`, `page.keyboard.up`, `page.keyboard.press`, `page.keyboard.type`, `page.keyboard.insertText`, `page.mouse.move`, `page.mouse.down`, `page.mouse.up`, `page.mouse.click`, `page.mouse.dblclick`, `page.mouse.wheel` |
+| Field references | `page.fillSecret`, `locator.fillSecret` |
+| Viewport and page helpers | `page.setViewportSize`, `emulate`, `createCua`, `createCaptcha`, `describeLayers`, `snapshotWithLayers` |
+| Browser helpers | `createChromeApi`, `injectCookies`, `connectPipe.dialogPolicy`, `requestHuman`, `reconcileFrames`, `snapshotWithFrames` |
+| Network observation | `createNetworkSnoop`, `snoop.waitFor`, `snoop.popJson`, `snoop.summary`, `collectWhileScrolling` |
+| Trace | `createTrace`, `trace.step`, `trace.stop` |
+| Request fixtures | `page.route`, `page.unroute`, `page.unrouteAll`, `route.request`, `route.fallback`, `route.continue`, `route.fulfill`, `route.abort`, `createRoutes` |
+| Artifacts and pacing | `display`, `workspace.path.join`, `workspace.fs.writeFile`, `workspace.fs.readFile`, `sleep` |
+| Standard app resources | `app.fetch` |
+
+### Runtime reference
+
 - `newTab(url)` — open a tab, waits for interactivity, returns page.
 - `listTargets()` — list open tabs (id, type, url, title).
 - `attachPage(targetId)` — attach an existing tab.
