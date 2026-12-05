@@ -1,6 +1,16 @@
 import { inputToolSchemas } from "./input-tool-schemas.ts";
 import { navigationToolSchemas } from "./navigation-tool-schemas.ts";
 import { routeToolSchemas } from "./route-tool-schemas.ts";
+import {
+  kernelHandle,
+  networkMatch,
+  pageHandle,
+  pdfOptions,
+  screenshotOptions,
+  snapshotOptions,
+  snapshotValue,
+  untilCondition,
+} from "./tool-arguments.ts";
 
 const SNAPSHOT_PARSE_ERROR = "compactSnapshot expected a snapshot() result (JSON string or {tree, refs} object)";
 
@@ -97,7 +107,7 @@ export const toolSchemas = [
     name: "page.snapshot",
     description:
       "PRIMARY page read. Snapshot once, act on refs, re-read with {diff:true} or {find} to search. data-sensitive text is redacted. Options: diff, find, context, maxDepth, maxChars, interactive, showHidden, selector, ref.",
-    parameters: { type: "object", properties: { options: { type: "object" } } },
+    parameters: { type: "object", properties: { options: snapshotOptions } },
   },
   {
     name: "page.locator",
@@ -113,18 +123,19 @@ export const toolSchemas = [
   {
     name: "page.screenshot",
     description: "Capture page image bytes (path, fullPage, clip, type, quality).",
-    parameters: { type: "object", properties: { options: { type: "object" } } },
+    parameters: { type: "object", properties: { options: screenshotOptions } },
   },
   {
     name: "page.pdf",
-    description: "Print the page to PDF bytes (path, format, margin, printBackground).",
-    parameters: { type: "object", properties: { options: { type: "object" } } },
+    description:
+      "Print the page to PDF bytes, optionally specifying an output path, paper dimensions, margins and background printing.",
+    parameters: { type: "object", properties: { options: pdfOptions } },
   },
   {
     name: "compactSnapshot",
     description:
       "Compact page.snapshot() before reading: full results become raw trees; diffs use +/~ lines and removed ref ranges. Refs resolve in-page.",
-    parameters: { type: "object", properties: { snapshot: {} }, required: ["snapshot"] },
+    parameters: { type: "object", properties: { snapshot: snapshotValue }, required: ["snapshot"] },
   },
   {
     name: "createCua",
@@ -144,7 +155,10 @@ export const toolSchemas = [
       "Chrome MV3-shaped APIs: tabs.query/get, windows.*, bookmarks/history/topSites (read-only from profile files), downloads.search/download. Writes throw UnsupportedOperationError.",
     parameters: {
       type: "object",
-      properties: { connection: {}, options: { type: "object" } },
+      properties: {
+        connection: kernelHandle("BrowserConnection"),
+        options: { type: "object", properties: { profilePath: { type: "string" }, downloadDir: { type: "string" } } },
+      },
       required: ["connection"],
     },
   },
@@ -161,8 +175,8 @@ export const toolSchemas = [
     parameters: {
       type: "object",
       properties: {
-        page: {},
-        match: {},
+        page: pageHandle,
+        match: networkMatch,
         bodies: { type: "boolean" },
         maxEntries: { type: "number" },
         maxBodyBytes: { type: "number" },
@@ -174,7 +188,7 @@ export const toolSchemas = [
     name: "snoop.waitFor",
     description:
       "Wait until a finished entry matches a predicate or {url,method,mimeType,resourceType}; timeoutMs defaults to 30000.",
-    parameters: { type: "object", properties: { match: {}, timeoutMs: { type: "number" } } },
+    parameters: { type: "object", properties: { match: networkMatch, timeoutMs: { type: "number" } } },
   },
   {
     name: "snoop.popJson",
@@ -194,11 +208,11 @@ export const toolSchemas = [
     parameters: {
       type: "object",
       properties: {
-        page: {},
-        snoop: {},
+        page: pageHandle,
+        snoop: kernelHandle("network snoop"),
         minItems: { type: "number" },
         maxScrolls: { type: "number" },
-        extract: {},
+        extract: kernelHandle("extraction callback"),
         scroll: { type: "string", enum: ["wheel", "end"] },
         settleMs: { type: "number" },
       },
@@ -212,13 +226,13 @@ export const toolSchemas = [
     parameters: {
       type: "object",
       properties: {
-        page: {},
+        page: pageHandle,
         dir: { type: "string" },
         screenshots: { type: "boolean" },
         network: { type: "boolean" },
         console: { type: "boolean" },
         maxBodyBytes: { type: "number" },
-        events: {},
+        events: kernelHandle("download event source"),
       },
       required: ["page", "dir"],
     },
@@ -227,7 +241,11 @@ export const toolSchemas = [
     name: "trace.step",
     description:
       "Run named fn as a traced step with optional before/after screenshots; records the error and rethrows on failure.",
-    parameters: { type: "object", properties: { name: { type: "string" }, fn: {} }, required: ["name", "fn"] },
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string" }, fn: kernelHandle("callback") },
+      required: ["name", "fn"],
+    },
   },
   {
     name: "trace.stop",
@@ -239,13 +257,13 @@ export const toolSchemas = [
     name: "reconcileFrames",
     description:
       "Adopt OOPIF iframe targets missing from FrameManager so later snapshots include them; returns the frames that were added.",
-    parameters: { type: "object", properties: { page: {} }, required: ["page"] },
+    parameters: { type: "object", properties: { page: pageHandle }, required: ["page"] },
   },
   {
     name: "snapshotWithFrames",
     description:
       "Reconcile missing OOPIF frames then snapshot; refs stay page-level: page.locator(ref), never frame.locator.",
-    parameters: { type: "object", properties: { page: {}, options: { type: "object" } }, required: ["page"] },
+    parameters: { type: "object", properties: { page: pageHandle, options: snapshotOptions }, required: ["page"] },
   },
   {
     name: "connectPipe.dialogPolicy",
@@ -260,12 +278,12 @@ export const toolSchemas = [
     parameters: {
       type: "object",
       properties: {
-        page: {},
+        page: pageHandle,
         prompt: { type: "string" },
-        until: {},
+        until: untilCondition,
         timeoutMs: { type: "number" },
         pollMs: { type: "number" },
-        signal: {},
+        signal: kernelHandle("AbortSignal"),
       },
       required: ["page"],
     },
@@ -274,13 +292,13 @@ export const toolSchemas = [
     name: "describeLayers",
     description:
       "Sample a viewport grid and return {blocking,candidates,viewport} so overlay coverage and selectorHint are visible.",
-    parameters: { type: "object", properties: { page: {}, grid: { type: "number" } }, required: ["page"] },
+    parameters: { type: "object", properties: { page: pageHandle, grid: { type: "number" } }, required: ["page"] },
   },
   {
     name: "snapshotWithLayers",
     description:
       "Prepend a @layers header to the snapshot tree and attach a layers field so overlays are visible before the a11y tree.",
-    parameters: { type: "object", properties: { page: {}, options: { type: "object" } }, required: ["page"] },
+    parameters: { type: "object", properties: { page: pageHandle, options: snapshotOptions }, required: ["page"] },
   },
   {
     name: "emulate",
@@ -292,7 +310,7 @@ export const toolSchemas = [
     name: "createRoutes",
     description:
       "Install page request interception; Fetch.enable is sent only on the first route(); interception is fingerprintable, keep it off by default.",
-    parameters: { type: "object", properties: { page: {} }, required: ["page"] },
+    parameters: { type: "object", properties: { page: pageHandle }, required: ["page"] },
   },
   ...routeToolSchemas,
 ];
