@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { WEB_SCHEMES, appBrowserPrerequisites, blockExternalApps, launchAppBrowser } from "../src/index.ts";
+import { startSnoopServer } from "./fixtures/snoop-server.ts";
 
 const skip = !process.env["SHELL_BIN"] && "SHELL_BIN is required";
 
@@ -62,6 +63,44 @@ test("a headless app browser keeps its profile under dir", { skip, timeout: 30_0
   } finally {
     await app.close();
   }
+});
+
+test("named app profiles isolate one origin and persist after independent close", { skip }, async (t) => {
+  const dir = tempDir(t);
+  const fixture = await startSnoopServer();
+  const open = (profileName: string) =>
+    launchAppBrowser({ dir, profileName, browserPath: process.env["SHELL_BIN"], headless: true, url: fixture.url });
+  let first, second;
+  try {
+    first = await open("first");
+    await first.page.evaluate(() => localStorage.setItem("profile-test", "first"));
+    second = await open("second");
+    assert.equal(await second.page.evaluate(() => localStorage.getItem("profile-test")), null);
+    await assert.rejects(open("first"), /already open/);
+    await second.page.evaluate(() => localStorage.setItem("profile-test", "second"));
+    await first.close();
+    first = await open("first");
+    assert.equal(await first.page.evaluate(() => localStorage.getItem("profile-test")), "first");
+    assert.equal(await second.page.evaluate(() => localStorage.getItem("profile-test")), "second");
+  } finally {
+    try {
+      await Promise.all([first?.close(), second?.close()]);
+    } finally {
+      await fixture.close();
+    }
+  }
+});
+
+test("invalid profile selection is refused before creating app state", async (t) => {
+  const dir = path.join(tempDir(t), "unused");
+  for (const profileName of ["../outside", "/absolute", "con", "folder\\other", "."]) {
+    await assert.rejects(launchAppBrowser({ dir, profileName }), /profileName/);
+  }
+  await assert.rejects(
+    launchAppBrowser({ dir, profileName: "valid", browserArgs: ["--user-data-dir=other"] }),
+    /data directory/,
+  );
+  assert.equal(existsSync(dir), false);
 });
 
 // chrome-headless-shell ignores profile policies, so the block is proven on a full browser named by FULL_BROWSER_BIN.

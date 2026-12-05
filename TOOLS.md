@@ -64,10 +64,16 @@ running Chromium DevTools endpoint).
   `setInputFiles(paths | payload | payloads | null)`: a payload is
   `{ name, mimeType?, buffer }`; `null` clears. A missing path, a directory or a
   target with no file input rejects with `FileInputError` (`code`).
-- `launchAppBrowser({ dir, browserPath?, headless?, url? })` — a long-lived
+- `launchAppBrowser({ dir, profileName?, browserPath?, headless?, url? })` — a long-lived
   application browser: persistent profile in `<dir>/profile`, pipe transport,
   headed (private Xvfb on a display-less Linux host), non-web schemes blocked.
   Returns `{ connection, page, display, close() }`.
+  To keep two owned accounts open in standard Chromium, launch once per
+  explicitly selected `profileName`, for example `work` and `personal`.
+  Each uses its own `<dir>/profiles/<name>/profile` and display state. Closing
+  one leaves the other open; reopening the same name reuses its state. Supply
+  a private app-owned `dir`; no profile discovery, copying or account creation
+  takes place. Omit `profileName` to keep using `<dir>/profile`.
 - `page.getByRole(role, options?)`, `getByText(text, { exact })`,
   `getByLabel(text, { exact })`, `getByPlaceholder(text, { exact })`,
   `getByAltText(text, { exact })`, `getByTitle(text, { exact })`,
