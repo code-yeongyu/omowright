@@ -27,30 +27,32 @@ const ALLOWLIST: AllowlistEntry[] = [];
 
 describe("raw TLS client guard (CVE-2026-48618)", () => {
   // Security regression: in-tree runtime access must expose the client, not just its global lookup.
-  for (const { name, sample } of [
+  for (const { name, sample, call } of [
     {
       name: "global alias",
       sample: "const target = globalThis; target.Bun?.connect(o);",
+      call: "target.Bun?.connect(o)",
     },
     {
       name: "Reflect direct",
       sample: 'Reflect.get(globalThis, "Bun")?.connect(o);',
+      call: 'Reflect.get(globalThis, "Bun")?.connect(o)',
     },
     {
       name: "Reflect alias",
       sample: 'const target = globalThis; Reflect.get(target, "Bun").connect(o);',
+      call: 'Reflect.get(target, "Bun").connect(o)',
     },
     {
       name: "process destructure",
       sample: 'const { getBuiltinModule: g } = process; g("node:tls");',
+      call: 'g("node:tls")',
     },
   ]) {
     it("detects the AST-round " + name + " client", () => {
       assert.ok(
-        findRawTlsClients(sample).some((hit) =>
-          name === "process destructure" ? hit.text === 'g("node:tls")' : hit.text.endsWith("connect(o)"),
-        ),
-        sample,
+        findRawTlsClients(sample).some((hit) => hit.text === call),
+        sample + " -> " + JSON.stringify(findRawTlsClients(sample)),
       );
     });
   }
