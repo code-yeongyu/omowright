@@ -332,7 +332,7 @@ the same preset with the raw DevTools pipe instead of a connection:
 import { hostAppBrowser } from "omowright";
 
 const hosted = await hostAppBrowser({ dir: "/path/to/state" });
-hosted.pipe.readStream.on("data", (chunk) => relay(chunk)); // NUL-delimited CDP frames from the browser
+hosted.pipe.readStream.on("data", (chunk) => console.log(chunk.length)); // NUL-delimited CDP frames
 hosted.pipe.writeStream.write(`${JSON.stringify({ id: 1, method: "Browser.getVersion" })}\0`);
 await hosted.close();
 ```
