@@ -3,7 +3,7 @@
 // exactly once, so shadowing `globalThis` with a local object keeps the real
 // window untouched, and the css paths let a ref be clicked through the
 // daemon's `selector` target (no DOM attribute is written).
-import { pageBundle } from "../injected.ts";
+import { loadPageBundle } from "../injected.ts";
 import { readProperty } from "../read-property.ts";
 import { optionalProperty } from "./reply-fields.ts";
 import type { BskSession } from "./session.ts";
@@ -53,7 +53,7 @@ export interface BskSnapshot {
 export function buildSnapshotExpression(options: Record<string, unknown> = {}): string {
   return `(function () {
   const globalThis = {};
-  ${pageBundle}
+  ${loadPageBundle()}
   const api = globalThis.__omowright;
   const result = api.takeSnapshot(${JSON.stringify(options)});
   const cssPath = ${CSS_PATH_FN};
