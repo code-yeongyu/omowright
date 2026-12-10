@@ -1,11 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { WEB_SCHEMES, appBrowserPrerequisites, blockExternalApps, launchAppBrowser } from "../src/index.ts";
+import {
+  WEB_SCHEMES,
+  appBrowserPrerequisites,
+  blockExternalApps,
+  hostAppBrowser,
+  launchAppBrowser,
+} from "../src/index.ts";
 import { startSnoopServer } from "./fixtures/snoop-server.ts";
 import { verifyAppResource } from "./fixtures/app-resource.ts";
 
@@ -157,5 +164,69 @@ test(
     assert.equal(await app.page.title(), "headed");
     await app.close();
     assert.equal(existsSync(`/tmp/.X${display?.slice(1)}-lock`), false, "close() stops the virtual display");
+  },
+);
+
+// Public API contract (#441): a hosted app browser hands its caller the raw pipe of the same preset. A host drives CDP
+// over it directly, close() quits the browser and releases the named profile, which can then be hosted again.
+test("hostAppBrowser hands back the preset browser's raw DevTools pipe", { skip }, async (t) => {
+  const dir = tempDir(t);
+  const host = () =>
+    hostAppBrowser({ dir, profileName: "hosted", browserPath: process.env["SHELL_BIN"], headless: true });
+  const hosted = await host();
+  try {
+    await assert.rejects(host(), /already open/);
+    let buffered = "";
+    const answer = new Promise<Record<string, unknown>>((resolve) => {
+      hosted.pipe.readStream.on("data", (chunk: Buffer) => {
+        buffered += chunk.toString("utf8");
+        for (const frame of buffered.split("\0").slice(0, -1)) {
+          const message: unknown = JSON.parse(frame);
+          if (typeof message !== "object" || message === null) continue;
+          const result: unknown = Reflect.get(message, "result");
+          if (Reflect.get(message, "id") === 1 && typeof result === "object" && result !== null)
+            resolve(Object.fromEntries(Object.entries(result)));
+        }
+        buffered = buffered.slice(buffered.lastIndexOf("\0") + 1);
+      });
+    });
+    hosted.pipe.writeStream.write(`${JSON.stringify({ id: 1, method: "Browser.getVersion" })}\0`);
+    assert.match(String((await answer)["product"]), /Chrome/i);
+    assert.ok(existsSync(path.join(dir, "profiles", "hosted", "profile")));
+  } finally {
+    await hosted.close();
+  }
+  await hosted.exited;
+  const again = await host();
+  await again.close();
+});
+
+// Process contract (#441 review): once the browser is spawned, a start that fails (here the pidfile write) quits it
+// before rejecting, so no browser outlives a failed hostAppBrowser.
+test(
+  "a hosted browser whose start fails after spawn is quit, not left running",
+  { skip: (skip || process.platform === "win32") && "needs SHELL_BIN and pgrep" },
+  async (t) => {
+    const dir = tempDir(t);
+    mkdirSync(path.join(dir, "profile", "omowright-browser.pid"), { recursive: true });
+    const marker = `--omowright-test-marker=${randomUUID()}`;
+    const running = () => {
+      try {
+        execFileSync("pgrep", ["-f", "--", marker], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      await assert.rejects(
+        hostAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true, browserArgs: [marker] }),
+      );
+      assert.equal(running(), false, "the spawned browser outlived the failed start");
+    } finally {
+      try {
+        execFileSync("pkill", ["-KILL", "-f", "--", marker], { stdio: "ignore" });
+      } catch {}
+    }
   },
 );

@@ -321,6 +321,31 @@ await app.close();
   target with no file input rejects with `FileInputError` (`code`:
   `missing_file`, `not_a_file`, `not_file_input`).
 
+
+### Hosting the app browser's pipe
+
+A host that relays other clients to the browser and drives sessions of its own
+(a gateway that types a secret into the page out of the agent's process) takes
+the same preset with the raw DevTools pipe instead of a connection:
+
+```ts
+import { hostAppBrowser } from "omowright";
+
+const hosted = await hostAppBrowser({ dir: "/path/to/state" });
+hosted.pipe.readStream.on("data", (chunk) => console.log(chunk.length)); // NUL-delimited CDP frames
+hosted.pipe.writeStream.write(`${JSON.stringify({ id: 1, method: "Browser.getVersion" })}\0`);
+await hosted.close();
+```
+
+- Same profile, lock, display and arguments as `launchAppBrowser`; no tab is
+  opened, the host opens its own. Clients reach the browser through the host,
+  for example as a `PipeLink` for `connectPipe({ link })`.
+- `close()` asks the browser to quit over its pipe (`Browser.close`), waits the
+  usual grace window before it kills it, then stops the display and releases
+  the profile. `exited` settles when the browser process exits.
+- If anything fails after the browser started, it is quit before the call
+  rejects; no browser outlives a failed `hostAppBrowser`.
+
 ## Development
 
 ```bash
