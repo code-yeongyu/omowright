@@ -1,8 +1,17 @@
+import { spawn } from "node:child_process";
 import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { appResourceReader, type AppResource } from "./app-resource.ts";
 import { detectBrowsers } from "./bsk/browsers.ts";
 import type { BrowserConnection } from "./connection.ts";
+import {
+  browserSpawnDetached,
+  reapOrphanedBrowser,
+  removeBrowserPidFile,
+  terminateChild,
+  writeBrowserPidFile,
+} from "./browser-process.ts";
 import { blockExternalApps } from "./external-apps.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { connectPipe } from "./pipe.ts";
@@ -103,14 +112,18 @@ function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "di
   ];
 }
 
-/**
- * Launches a long-lived application browser: a persistent profile under `dir`, driven over a pipe
- * (`--remote-debugging-pipe`) rather than a debugging port that any local process could reach, headed by default
- * with a private virtual display on a Linux host that has none, and no prompts to open other applications. The
- * browser keeps its own identity: no user agent or automation flag is set.
- */
-export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppBrowser> {
-  const readResource = appResourceReader(options.readableUrls ?? []);
+type Prepared = {
+  readonly profile: string;
+  readonly browserPath: string;
+  readonly display: AppDisplay;
+  readonly args: string[];
+  readonly env: Env;
+  /** Stops the display and releases the profile lock; the caller closes its browser first. */
+  readonly release: () => Promise<void>;
+};
+
+/** The preset both launchers share: state dir, profile, lock, external-app block, display, arguments. */
+async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const dir = appStateDir(options);
@@ -122,6 +135,35 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
   const lock = options.profileName === undefined ? undefined : await tryAcquire(lockPath);
   if (lock === null) throw new Error("The selected app profile is already open");
   let display: AppDisplay | undefined;
+  const release = async () => {
+    try {
+      await display?.stop();
+    } finally {
+      await lock?.release();
+    }
+  };
+  try {
+    if (lock) await probeOnce(lockPath);
+    if (options.blockExternalApps !== false) blockExternalApps(profile);
+    display =
+      options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  return { profile, browserPath, display, args: appBrowserArgs(profile, { ...options, platform }), env, release };
+}
+
+/**
+ * Launches a long-lived application browser: a persistent profile under `dir`, driven over a pipe
+ * (`--remote-debugging-pipe`) rather than a debugging port that any local process could reach, headed by default
+ * with a private virtual display on a Linux host that has none, and no prompts to open other applications. The
+ * browser keeps its own identity: no user agent or automation flag is set.
+ */
+export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppBrowser> {
+  const readResource = appResourceReader(options.readableUrls ?? []);
+  const prepared = await prepareAppBrowser(options);
+  const { display } = prepared;
   let connection: BrowserConnection | undefined;
   let closing: Promise<void> | undefined;
   const close = () =>
@@ -129,28 +171,73 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       try {
         await connection?.close();
       } finally {
-        try {
-          await display?.stop();
-        } finally {
-          await lock?.release();
-        }
+        await prepared.release();
       }
     })());
   try {
-    if (lock) await probeOnce(lockPath);
-    if (options.blockExternalApps !== false) blockExternalApps(profile);
-    display =
-      options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });
     connection = await connectPipe({
-      browserPath,
-      browserArgs: appBrowserArgs(profile, { ...options, platform }),
-      spawnOptions: { env: { ...env, ...display.env } },
-      storageRoot: profile,
+      browserPath: prepared.browserPath,
+      browserArgs: prepared.args,
+      spawnOptions: { env: { ...prepared.env, ...display.env } },
+      storageRoot: prepared.profile,
     });
     const page = await connection.newTab(options.url ?? "about:blank");
     return { connection, page, display, close, fetch: (url) => readResource(page, url) };
   } catch (error) {
     await close();
+    throw error;
+  }
+}
+
+/** An app browser whose DevTools pipe belongs to the caller, who relays it or drives it as it chooses. */
+export interface HostedAppBrowser {
+  /** The browser's pipe: frames to it go to `writeStream` (its fd 3), frames from it come on `readStream` (fd 4). */
+  readonly pipe: { readonly readStream: Readable; readonly writeStream: Writable };
+  /** Settles when the browser process exits. */
+  readonly exited: Promise<void>;
+  readonly display: AppDisplay;
+  /** Quits the browser (the same grace path as a launched one), then stops its display and releases its profile. */
+  close(): Promise<void>;
+}
+
+/**
+ * The `launchAppBrowser` preset, with the raw pipe handed to the caller instead of a connection: for a host that
+ * relays other clients over it (a `PipeLink` on their side) and keeps sessions of its own. NUL-delimited CDP frames;
+ * the first tab is the caller's to open.
+ */
+export async function hostAppBrowser(options: AppBrowserOptions): Promise<HostedAppBrowser> {
+  const prepared = await prepareAppBrowser(options);
+  try {
+    await reapOrphanedBrowser(prepared.profile);
+    const child = spawn(prepared.browserPath, [...prepared.args, "--remote-debugging-pipe"], {
+      detached: browserSpawnDetached,
+      env: { ...prepared.env, ...prepared.display.env },
+      stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+    });
+    const spawnFailed = new Promise<Error>((resolve) => child.once("error", resolve));
+    const pid = child.pid;
+    if (pid === undefined) throw await spawnFailed;
+    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    void exited.then(() => removeBrowserPidFile(prepared.profile, pid));
+    const writeStream = child.stdio[3];
+    const readStream = child.stdio[4];
+    if (!writeStream || !("write" in writeStream) || !readStream || !("read" in readStream))
+      throw new TypeError("CDP pipe streams are missing");
+    // A killed browser resets its pipe ends; unheard, that error would crash the host.
+    for (const stream of [writeStream, readStream]) stream.on("error", () => {});
+    await writeBrowserPidFile(prepared.profile, pid);
+    let closing: Promise<void> | undefined;
+    const close = () =>
+      (closing ??= (async () => {
+        try {
+          await terminateChild(child);
+        } finally {
+          await prepared.release();
+        }
+      })());
+    return { pipe: { readStream, writeStream }, exited, display: prepared.display, close };
+  } catch (error) {
+    await prepared.release();
     throw error;
   }
 }

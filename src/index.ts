@@ -87,8 +87,8 @@ export type {
 } from "./annotated-screenshot.ts";
 export { FileInputError } from "./file-input.ts";
 export type { FileInputErrorCode } from "./file-input.ts";
-export { NoBrowserError, appBrowserPrerequisites, launchAppBrowser } from "./app-browser.ts";
-export type { AppBrowser, AppBrowserOptions } from "./app-browser.ts";
+export { NoBrowserError, appBrowserPrerequisites, hostAppBrowser, launchAppBrowser } from "./app-browser.ts";
+export type { AppBrowser, AppBrowserOptions, HostedAppBrowser } from "./app-browser.ts";
 export { createBrowserWorkspace } from "./browser-workspace.ts";
 export { sleep } from "./browser-sleep.ts";
 export { DisplayUnavailableError } from "./virtual-display.ts";
