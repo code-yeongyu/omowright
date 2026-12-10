@@ -17,7 +17,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcessByStdio, SpawnOptionsWithStdioTuple, StdioNull, StdioPipe } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { tmpdir } from "node:os";
-import { pageBundle } from "./injected.ts";
+import { loadPageBundle } from "./injected.ts";
 import { queryOpenShadowAll } from "./open-shadow-query.ts";
 import { isElementHiddenForAria } from "./aria-hidden.ts";
 import { createTextMatching } from "./text-matching.ts";
@@ -979,10 +979,6 @@ var DEFAULT_COMMAND_TIMEOUT_MS: number,
   init_cdp = __esmMin(() => {
     (init_client$6(), init_session_manager());
   }),
-  BUNDLE$1: string,
-  init_omowright_world_bundle = __esmMin(() => {
-    BUNDLE$1 = pageBundle;
-  }),
   MAX_BUFFER_SIZE: number,
   CONSOLE_INTERCEPTOR_SCRIPT: string,
   PageConsole: ReturnType<typeof createPageConsoleClass>,
@@ -1145,7 +1141,7 @@ function createFrameManagerClass() {
       );
       await this.#p(this.#a);
       let { identifier: xn } = await this.#f(`Page.addScriptToEvaluateOnNewDocument`, {
-        source: BUNDLE$1,
+        source: loadPageBundle(),
         worldName: ISOLATED_WORLD_NAME,
         runImmediately: !0,
       });
@@ -1362,7 +1358,7 @@ function createFrameManagerClass() {
       try {
         await this.cdp.send(
           `Runtime.evaluate`,
-          { expression: BUNDLE$1, contextId: jn.isolatedContextId },
+          { expression: loadPageBundle(), contextId: jn.isolatedContextId },
           jn.sessionId || this.#a,
         );
       } catch (xn) {
@@ -1401,7 +1397,6 @@ var ISOLATED_WORLD_NAME: string,
   FrameManager: ReturnType<typeof createFrameManagerClass>,
   init_frame_manager = __esmMin(() => {
     (init_client$6(),
-      init_omowright_world_bundle(),
       init_console_capture(),
       (ISOLATED_WORLD_NAME = `__omowright_utility`),
       (FrameManager = createFrameManagerClass()));

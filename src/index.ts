@@ -58,7 +58,7 @@ export {
   ResponseSchema,
 } from "./bridge-transport.ts";
 export { injectCookies, sanitizeCookies } from "./cookies.ts";
-export { pageBundle } from "./injected.ts";
+export { loadPageBundle } from "./injected.ts";
 export {
   BrowserCdpCommandError,
   CdpClient,
