@@ -1,18 +1,22 @@
-import { afterAll, expect, test } from "bun:test";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 // omowright#444: importing omowright never reads the page bundle. A program compiled with `bun build --compile` has no
 // page-bundle.js beside the module, so it must start, and fail only when the bundle is actually asked for.
-const dir = mkdtempSync(join(tmpdir(), "omowright-compiled-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const here = path.dirname(fileURLToPath(import.meta.url));
 
-test("a compiled program that imports omowright starts without page-bundle.js and fails only when it asks for the bundle", async () => {
-  const entry = join(dir, "entry.ts");
-  writeFileSync(
-    entry,
-    `import { hostAppBrowser, loadPageBundle } from ${JSON.stringify(join(import.meta.dir, "..", "src", "index.ts"))};
+test("a compiled program that imports omowright starts without page-bundle.js and fails only when it asks for the bundle", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "omowright-compiled-"));
+  try {
+    const entry = path.join(dir, "entry.ts");
+    writeFileSync(
+      entry,
+      `import { hostAppBrowser, loadPageBundle } from ${JSON.stringify(path.join(here, "..", "src", "index.ts"))};
 console.log(typeof hostAppBrowser === "function" ? "imported" : "missing");
 try {
   loadPageBundle();
@@ -21,19 +25,19 @@ try {
   console.log(error instanceof Error && "code" in error ? String(error.code) : "other");
 }
 `,
-  );
-  const outfile = join(dir, "program");
-  const built = await Bun.build({ entrypoints: [entry], compile: { outfile } });
-  expect(built.success).toBe(true);
-  const run = Bun.spawn([outfile], { stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([
-    new Response(run.stdout).text(),
-    new Response(run.stderr).text(),
-    run.exited,
-  ]);
-  expect({ code, lines: out.trim().split("\n"), err: err.includes("ENOENT") && code !== 0 }).toEqual({
-    code: 0,
-    lines: ["imported", "ENOENT"],
-    err: false,
-  });
+    );
+    const program = path.join(dir, "program");
+    const built = spawnSync("bun", ["build", "--compile", entry, "--outfile", program], { encoding: "utf8" });
+    assert.equal(built.status, 0, built.stderr);
+    const run = spawnSync(program, [], { encoding: "utf8" });
+    assert.deepEqual(
+      { status: run.status, lines: run.stdout.trim().split("\n") },
+      {
+        status: 0,
+        lines: ["imported", "ENOENT"],
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
