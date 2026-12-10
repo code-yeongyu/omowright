@@ -189,6 +189,9 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
   }
 }
 
+/** The id of the host's own Browser.close on the pipe; far above any id a relayed client would use. */
+const HOST_CLOSE_ID = 2_147_483_000;
+
 /** An app browser whose DevTools pipe belongs to the caller, who relays it or drives it as it chooses. */
 export interface HostedAppBrowser {
   /** The browser's pipe: frames to it go to `writeStream` (its fd 3), frames from it come on `readStream` (fd 4). */
@@ -230,7 +233,11 @@ export async function hostAppBrowser(options: AppBrowserOptions): Promise<Hosted
     const close = () =>
       (closing ??= (async () => {
         try {
-          await terminateChild(child);
+          // Chrome quits cleanly, helpers and profile locks included, only when asked over its pipe; on Windows a kill
+          // cannot ask, and a profile still held makes the owner's next start fail. The same request the pipe client sends.
+          if (writeStream.writable)
+            writeStream.write(`${JSON.stringify({ id: HOST_CLOSE_ID, method: "Browser.close" })}\0`);
+          await terminateChild(child, { quitRequested: true });
         } finally {
           await prepared.release();
         }
