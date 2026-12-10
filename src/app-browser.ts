@@ -224,11 +224,17 @@ export async function hostAppBrowser(options: AppBrowserOptions): Promise<Hosted
     void exited.then(() => removeBrowserPidFile(prepared.profile, pid));
     const writeStream = child.stdio[3];
     const readStream = child.stdio[4];
-    if (!writeStream || !("write" in writeStream) || !readStream || !("read" in readStream))
-      throw new TypeError("CDP pipe streams are missing");
-    // A killed browser resets its pipe ends; unheard, that error would crash the host.
-    for (const stream of [writeStream, readStream]) stream.on("error", () => {});
-    await writeBrowserPidFile(prepared.profile, pid);
+    try {
+      if (!writeStream || !("write" in writeStream) || !readStream || !("read" in readStream))
+        throw new TypeError("CDP pipe streams are missing");
+      // A killed browser resets its pipe ends; unheard, that error would crash the host.
+      for (const stream of [writeStream, readStream]) stream.on("error", () => {});
+      await writeBrowserPidFile(prepared.profile, pid);
+    } catch (error) {
+      // The browser is already running: a start that fails from here on must not leave it behind.
+      await terminateChild(child);
+      throw error;
+    }
     let closing: Promise<void> | undefined;
     const close = () =>
       (closing ??= (async () => {

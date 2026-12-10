@@ -99,6 +99,10 @@ on returned objects. Those are not independently registered kernel tools.
   one leaves the other open; reopening the same name reuses its state. Supply
   a private app-owned `dir`; no profile discovery, copying or account creation
   takes place. Omit `profileName` to keep using `<dir>/profile`.
+- `hostAppBrowser({ dir, profileName?, browserPath?, headless? })` — the same preset with the
+  raw DevTools pipe handed to the caller: `{ pipe: { readStream, writeStream }, exited, display, close() }`.
+  For a host that relays clients over it and keeps sessions of its own; `close()` quits the browser over its
+  pipe first, and a start that fails after spawn quits the browser before rejecting.
 - `app.fetch(url)` — read a resource in the standard app browser's current
   document origin. The host supplies exact absolute `readableUrls` when it
   launches the app (none by default). Relative inputs resolve against the

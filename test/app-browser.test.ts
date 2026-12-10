@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -199,3 +200,33 @@ test("hostAppBrowser hands back the preset browser's raw DevTools pipe", { skip 
   const again = await host();
   await again.close();
 });
+
+// Process contract (#441 review): once the browser is spawned, a start that fails (here the pidfile write) quits it
+// before rejecting, so no browser outlives a failed hostAppBrowser.
+test(
+  "a hosted browser whose start fails after spawn is quit, not left running",
+  { skip: (skip || process.platform === "win32") && "needs SHELL_BIN and pgrep" },
+  async (t) => {
+    const dir = tempDir(t);
+    mkdirSync(path.join(dir, "profile", "omowright-browser.pid"), { recursive: true });
+    const marker = `--omowright-test-marker=${randomUUID()}`;
+    const running = () => {
+      try {
+        execFileSync("pgrep", ["-f", "--", marker], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      await assert.rejects(
+        hostAppBrowser({ dir, browserPath: process.env["SHELL_BIN"], headless: true, browserArgs: [marker] }),
+      );
+      assert.equal(running(), false, "the spawned browser outlived the failed start");
+    } finally {
+      try {
+        execFileSync("pkill", ["-KILL", "-f", "--", marker], { stdio: "ignore" });
+      } catch {}
+    }
+  },
+);
