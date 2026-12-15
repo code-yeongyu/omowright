@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+### Changed
+
+- The CAPTCHA docs describe the helper as acting for the user: a challenge reaching the skill means the user is not watching the screen, so the agent clicks, drags and reads on their behalf until the page passes, and `requestHuman` covers the step that needs the user (#448, #449).
+
 ## 0.5.0
 
 ### Breaking
