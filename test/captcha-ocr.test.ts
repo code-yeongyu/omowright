@@ -79,6 +79,26 @@ test("vision OCR rejects a non-2xx status with a typed error that omits the key"
   });
 });
 
+test("vision OCR rejects a timeout with a typed error that has no status and omits the key", async () => {
+  // Contract: a request that never answers rejects through the AbortSignal timeout.
+  const pending: ServerResponse[] = [];
+  await withServer(
+    (res) => pending.push(res),
+    async (baseUrl) => {
+      try {
+        await assert.rejects(createVisionOcr({ apiKey, model: "m", baseUrl, timeoutMs: 50 })(png), (error) => {
+          assert.ok(error instanceof VisionOcrError);
+          assert.equal(error.status, undefined);
+          assert.ok(!String(error.message).includes(apiKey));
+          return true;
+        });
+      } finally {
+        for (const res of pending) res.destroy();
+      }
+    },
+  );
+});
+
 test("vision OCR rejects a response that is not a chat completion", async () => {
   const reply = (res: ServerResponse) => {
     res.writeHead(200, { "content-type": "application/json" });

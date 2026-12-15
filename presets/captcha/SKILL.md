@@ -12,7 +12,8 @@ wait for the page to settle and then return the compact snapshot tree, so the
 caller reads that tree to see whether the challenge cleared and decides what to
 do next. `readText` returns the recognized text or `null`.
 
-Pin the viewport before you measure anything (see Tips). Every coordinate is in
+Pin the viewport with `repinViewport(page, DEFAULT_AGENT_VIEWPORT)` before you
+measure anything (see Tips). Every coordinate is in
 top-level viewport CSS pixels.
 
 ## Checkbox widgets
@@ -61,7 +62,7 @@ if (text) await page.locator("input[name=captcha]").fill(text);
 ## Image-grid challenges
 
 Take `page.annotatedScreenshot()`, decide which cells match the prompt, and
-click each with `createCua(page).click(x, y)`. Then click the verify button and
+click each with `createCua(page).click({ x, y })`. Then click the verify button and
 check the next annotated screenshot for a new round or the solved state.
 
 ## Methods
@@ -124,6 +125,6 @@ Only a literal `true` from `until` matches; defaults are `timeoutMs` 10000 and
   the iframe element's rectangle from the top-level page and click into it.
 - Use `page.annotatedScreenshot()` to see the current state when a tree is not
   enough (image grids, puzzle positions, error banners).
-- If coordinates drift between measuring and clicking, pin the viewport
-  (`Emulation.setDeviceMetricsOverride` plus `page.refreshViewportSize()`) and
+- If coordinates drift between measuring and clicking, pin the viewport with
+  `repinViewport(page, DEFAULT_AGENT_VIEWPORT)` and
   re-measure after any scroll, resize or reflow.
