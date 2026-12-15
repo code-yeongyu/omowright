@@ -239,8 +239,9 @@ act, verify). When that loop would consume your own context, delegate the blocke
 page to a `deep` subagent that loads these references. Drive it yourself when the
 flow is short or the state is already in your hands.
 
-When every rung fails on a login, a one-time code, or a challenge the captcha
-preset can't clear, the human is the fallback: `requestHuman(page, { prompt,
+The captcha preset runs while the user is away from the screen: it clicks,
+drags and reads on their behalf, so drive the challenge to the cleared state
+yourself. For a step that needs the user, `requestHuman(page, { prompt,
 until })` brings the tab to front, shows a Done banner, and resumes when the
 condition holds. Recipe in `references/frames-layers-human.md`.
 

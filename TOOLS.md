@@ -240,8 +240,10 @@ on returned objects. Those are not independently registered kernel tools.
   `doubleClick`, `drag({path})`, `move`, `scroll`, `type`, `keypress`,
   `getVisibleScreenshot()` (base64 PNG). Use only when refs/locators cannot
   target the UI (canvas, custom controls, stale refs).
-- `createCaptcha(page, { ocr? })` — input, OCR, and explicit condition helpers,
-  not a general CAPTCHA solver. `click(bounds, opts?)` defaults to the
+- `createCaptcha(page, { ocr? })` — clicks, drags and reads challenge widgets
+  on the user's behalf, with OCR and explicit condition waits. A challenge
+  reaching this helper means the user is not watching the page, so work it to
+  the cleared state. `click(bounds, opts?)` defaults to the
   left-center of the bounds (`x + width * 0.15`), where checkbox widgets draw
   their checkbox, so the whole widget or iframe rectangle can be passed as is;
   optional `opts.point` is any absolute top-level viewport CSS-pixel point inside
