@@ -225,7 +225,9 @@ sleep to tune.
   bookmarks, history, downloads and topSites over CDP and profile files; the
   bridge extension in `bridge/extension/` covers what CDP cannot see.
 - **CAPTCHA helpers.** `createCaptcha()` clicks checkboxes, drags sliders and
-  OCRs text regions (macOS Vision built in, any `ocr(buffer)` pluggable).
+  OCRs text regions (a vision model through any OpenAI-compatible endpoint when
+  `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are set, macOS Vision
+  otherwise, any `ocr(buffer)` pluggable).
 - **Stealth profiles.** `connectCloakProfile()` pins a CloakBrowser fingerprint
   seed to a persistent profile and refuses to change identity silently.
 - **The user's own browser.** `connectBrowserSkill()` drives the browser the

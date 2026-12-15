@@ -253,10 +253,12 @@ TASK: Get past the CAPTCHA blocking <url> and return the post-solve state.
 3. Pin the viewport (setDeviceMetricsOverride 1440x900 + refreshViewportSize)
    before computing any coordinate.
 4. createCaptcha(page) - click(bounds) for checkbox widgets, drag(from, to,
-   {steps}) for sliders, readText(bounds) for text (macOS Vision OCR default).
+   {steps}) for sliders, readText(bounds) for text (vision model when
+   OMOWRIGHT_OCR_API_KEY and OMOWRIGHT_OCR_MODEL are set, else macOS Vision).
    Image grids: page.annotatedScreenshot() + cua.click per cell.
-5. VERIFY with captcha.waitFor({ until }) on an application acceptance condition;
-   only outcome "matched" counts, a snapshot is not proof. Two failures of one
+5. VERIFY by reading the tree click/drag return for the cleared state; when the
+   application exposes an acceptance condition, use captcha.waitFor({ until })
+   and count only outcome "matched". Two failures of one
    strategy select the next strategy; do not repeat a third time.
 STOP WHEN the page is past the challenge, or all strategies are exhausted -
 then report which failed and the browser-log evidence.

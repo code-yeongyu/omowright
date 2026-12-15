@@ -17,15 +17,17 @@ See the [CAPTCHA skill](../presets/captcha/SKILL.md) for the complete API sequen
   predicate. A screenshot, input event, elapsed delay, token, or hidden widget
   alone is not evidence of server acceptance.
 
-`click(bounds)` retains center targeting and a compact snapshot tree string
-return. Optional `point` targets a specific location inside the bounds; optional
+`click(bounds)` targets the left-center of the bounds (`x + width * 0.15`,
+vertical middle), where checkbox widgets draw their checkbox, and returns a
+compact snapshot tree string. Optional `point` targets any location inside the bounds; optional
 positive integer `approachSteps` moves there through intermediate pointer events
 before clicking. That interpolation is not a human-likeness guarantee. All
 coordinates are top-level viewport CSS pixels. Re-measure after scroll, resize,
-or reflow, and account for frame geometry: the center of an iframe need not be
-its checkbox. `drag` retains 20 default steps and release in `finally`.
-`click` and `drag` retain `settleMs: 3000` by default; `settleMs: 0` removes the
-settling delay but not the snapshot. Their returned tree is observation, not a
+or reflow, and account for frame geometry. `drag` dispatches its own 20 default
+rounded intermediate moves (no browser-side `steps` option), pauses `holdMs`
+(default 200) around the press and before the release, and releases in `finally`.
+`click` settles for `settleMs: 3000` by default and `drag` for 2000;
+`settleMs: 0` removes the settling delay but not the snapshot. Their returned tree is observation, not a
 completion verdict. OCR retains its text-or-`null` contract.
 
 Use `await captcha.click(bounds, { point, approachSteps: 12, settleMs: 0 })`
@@ -71,6 +73,7 @@ The comparison baseline is OmOWright
 `293ca5002cbd4c8b0c104c5934683385ef7e0d3a` and invisible_playwright_mcp
 `f70bfecf14efa60797aed499afc9390331875ebd`. These file links pin the observations;
 the optional targeting and completion API above are additions to that baseline.
+The table records that baseline as observed then; the defaults above supersede it.
 
 | Observation                                                                        | Source and implication                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

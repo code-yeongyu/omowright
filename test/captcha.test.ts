@@ -40,35 +40,58 @@ function fixture() {
   return { page, events, captcha: createCaptcha(page, { ocr: async (png: Buffer) => png.toString() }) };
 }
 
-test("legacy click keeps geometric center and returns the snapshot string", async () => {
+test("default click lands on the left-center checkbox and returns the snapshot string", async () => {
+  // Default contract: checkbox widgets draw the box at the left of their frame.
   const { captcha, events } = fixture();
   assert.equal(await captcha.click(bounds, { settleMs: 0 }), "observed page");
-  assert.deepEqual(events, [["click", 170, 80]]);
+  assert.deepEqual(events, [["click", 65, 80]]);
 });
 
-test("legacy drag releases on movement failure", async () => {
+test("explicit point wins over the default target", async () => {
+  const { captcha, events } = fixture();
+  await captcha.click(bounds, { point: { x: 170, y: 80 }, approachSteps: 12, settleMs: 0 });
+  assert.deepEqual(events, [
+    ["move", 170, 80, { steps: 12 }],
+    ["click", 170, 80],
+  ]);
+});
+
+test("drag presses, moves in rounded steps and releases", async () => {
+  const { captcha, events } = fixture();
+  assert.equal(
+    await captcha.drag({ x: 0, y: 0 }, { x: 10, y: 5 }, { steps: 4, holdMs: 0, settleMs: 0 }),
+    "observed page",
+  );
+  assert.deepEqual(events, [
+    ["move", 0, 0, undefined],
+    ["down"],
+    ["move", 3, 1, undefined],
+    ["move", 5, 3, undefined],
+    ["move", 8, 4, undefined],
+    ["move", 10, 5, undefined],
+    ["up"],
+  ]);
+});
+
+test("drag releases the mouse when a move fails after the press", async () => {
   const { captcha, page, events } = fixture();
   const failure = new Error("movement failed");
-  page.mouse.move = async (_x, _y, options) => {
-    if (options) throw failure;
+  let moves = 0;
+  page.mouse.move = async (x, y) => {
+    events.push(["move", x, y]);
+    if (++moves === 2) throw failure;
   };
-  await assert.rejects(captcha.drag({ x: 1, y: 2 }, { x: 3, y: 4 }, { settleMs: 0 }), (error) => error === failure);
-  assert.deepEqual(events, [["down"], ["up"]]);
+  await assert.rejects(
+    captcha.drag({ x: 1, y: 2 }, { x: 3, y: 4 }, { holdMs: 0, settleMs: 0 }),
+    (error) => error === failure,
+  );
+  assert.deepEqual(events, [["move", 1, 2], ["down"], ["move", 1, 2], ["up"]]);
 });
 
-test("legacy OCR receives the requested image crop", async () => {
+test("OCR receives the requested image crop", async () => {
   const { captcha, events } = fixture();
   assert.equal(await captcha.readText(bounds), "image");
   assert.deepEqual(events, [["screenshot", { type: "png", clip: bounds }]]);
-});
-
-test("explicit point targets the checkbox rather than the full widget center", async () => {
-  const { captcha, events } = fixture();
-  await captcha.click(bounds, { point: { x: 35, y: 80 }, approachSteps: 12, settleMs: 0 });
-  assert.deepEqual(events, [
-    ["move", 35, 80, { steps: 12 }],
-    ["click", 35, 80],
-  ]);
 });
 
 test("invalid click geometry and options reject before dispatching input", async () => {
@@ -96,9 +119,16 @@ test("invalid click geometry and options reject before dispatching input", async
 });
 
 test("invalid drag endpoints and steps reject before dispatching input", async () => {
-  for (const options of [{ steps: 0 }, { steps: 1.5 }, { steps: Infinity }, { settleMs: -1 }]) {
+  for (const options of [
+    { steps: 0 },
+    { steps: 1.5 },
+    { steps: Infinity },
+    { settleMs: -1 },
+    { holdMs: -1 },
+    { holdMs: NaN },
+  ]) {
     const { captcha, events } = fixture();
-    await assert.rejects(captcha.drag({ x: 1, y: 2 }, { x: 3, y: 4 }, { settleMs: 0, ...options }));
+    await assert.rejects(captcha.drag({ x: 1, y: 2 }, { x: 3, y: 4 }, { settleMs: 0, holdMs: 0, ...options }));
     assert.deepEqual(events, []);
   }
   const { captcha, events } = fixture();
