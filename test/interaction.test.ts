@@ -512,7 +512,8 @@ test(
       const captcha = createCaptcha(page, { ocr });
 
       const box = await boundsOf(page, "#captcha-box");
-      const tree = await captcha.click({ x: box.x, y: box.y, width: 30, height: box.height }, { settleMs: 100 });
+      // The whole widget rectangle: the default left-center target lands on its checkbox.
+      const tree = await captcha.click(box, { settleMs: 100 });
       assert.ok(
         EventLog.parse(await page.evaluate("window.__log")).includes("cb-true"),
         "checkbox captcha becomes checked",

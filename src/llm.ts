@@ -211,7 +211,7 @@ export const toolSchemas = [
   {
     name: "createCaptcha",
     description:
-      "Captcha helpers: click(bounds) and drag(from,to) return a post-action snapshot tree; readText(bounds?) OCRs a screenshot region (macOS Vision default, custom ocr injectable).",
+      "Captcha helpers: click(bounds) hits the left-center checkbox, drag(from,to) eases a slider; both return the snapshot tree. readText(bounds?) OCRs a region (vision model via env, else macOS Vision, or custom ocr).",
     parameters: { type: "object", properties: { page: {}, options: { type: "object" } }, required: ["page"] },
   },
   {

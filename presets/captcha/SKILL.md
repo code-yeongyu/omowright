@@ -1,128 +1,129 @@
 ---
 name: captcha
-description: Interact with challenge widgets in an authorized automation flow using checkbox clicks, slider drags, text OCR, and image-grid input. Verify completion with an application-specific condition.
+description: Get past checkbox, slider, text and image-grid challenge widgets in an authorized automation flow with createCaptcha click, drag and readText, reading the returned snapshot tree to see whether the challenge cleared.
 ---
 
 # Captcha
 
-`createCaptcha(page, { ocr? })` provides input and OCR helpers, not a general
-CAPTCHA solver. `click` and `drag` return a compact snapshot tree string after
-settling. `readText` returns text or `null`. A snapshot, token, or disappearing
-widget alone does not prove that the application accepted the challenge.
+`const captcha = createCaptcha(page)` gives three methods. `click(bounds)` clicks
+inside a widget rectangle, `drag(from, to)` drags a slider or puzzle piece, and
+`readText(bounds?)` reads the text in a screenshot region. `click` and `drag`
+wait for the page to settle and then return the compact snapshot tree, so the
+caller reads that tree to see whether the challenge cleared and decides what to
+do next. `readText` returns the recognized text or `null`.
 
-This is rung 4 of the ladder in `presets/visual-browse/SKILL.md`. Pin the viewport
-before measuring coordinates (`Emulation.setDeviceMetricsOverride` and
-`refreshViewportSize`), and measure again after scrolling, resizing, or reflow.
-
-```js
-// given: page
-import { createCaptcha } from "omowright";
-const captcha = createCaptcha(page);
-```
+Pin the viewport before you measure anything (see Tips). Every coordinate is in
+top-level viewport CSS pixels.
 
 ## Checkbox widgets
 
-`click(bounds)` clicks the **center**, not the left-center. Measure the actual
-checkbox bounds, or provide an explicit point within a measured widget rectangle.
-All bounds and points use absolute top-level viewport CSS pixels. Coordinates
-can target a visible control inside a frame without switching frames, but a
-cross-origin iframe's outer bounds do not locate its checkbox. Account for frame
-geometry; an opaque or missing frame in a snapshot is not evidence of no challenge.
-
-For an application-owned widget with a DOM-accessible checkbox:
+reCAPTCHA, Turnstile and hCaptcha draw their checkbox at the left of the widget
+frame. Measure the widget or its iframe rectangle and pass it as is: the default
+click lands at the left-center of the bounds, which is the checkbox.
 
 ```js
-const bounds = await page.evaluate(`(() => {
-  const el = document.querySelector("#captcha-checkbox");
-  if (!el) throw new Error("Checkbox not found");
-  const r = el.getBoundingClientRect();
-  return { x: r.x, y: r.y, width: r.width, height: r.height };
-})()`);
-
-await captcha.click(bounds, {
-  point: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 },
-  approachSteps: 12,
-  settleMs: 0,
-});
-const result = await captcha.waitFor({
-  // Replace with your application's authoritative acceptance condition.
-  until: (page) => page.evaluate(`document.querySelector("#application-status")?.dataset.accepted === "true"`),
-  timeoutMs: 10000,
-  pollMs: 100,
-});
-if (result.outcome !== "matched") {
-  throw new Error(`Acceptance not confirmed: ${result.outcome}`);
-}
-// Capture visual evidence separately; waitFor never returns a tree or image.
-const image = await page.screenshot({ type: "png" });
+// given: page, captcha (createCaptcha(page))
+const frame = await page.locator('iframe[title*="challenge"]').boundingBox();
+const tree = await captcha.click(frame);
 ```
 
-`point` is optional; omit it to retain center targeting. `approachSteps` is an
-optional positive integer for intermediate pointer movement before clicking.
-Omitting it retains the direct click. Interpolation is not a human-likeness or
-acceptance guarantee. Bounds must have finite coordinates and positive finite
-dimensions; the point must be inside `[x, x + width)` and `[y, y + height)`.
-Invalid geometry is rejected before input, not clamped or coerced.
+Read `tree` for the checked or verified state, or for a follow-up challenge.
+When you know the exact target, pass `point`, which must lie inside the bounds:
 
-## Completion is separate from input
-
-`captcha.waitFor({ until, timeoutMs = 10000, pollMs = 100, signal } = {})`
-returns exactly `{ outcome: "matched" | "timed_out" | "cancelled", elapsedMs }`.
-It never clicks, takes a snapshot, or infers server acceptance. You can check an
-already-accepted application without sending input.
-
-`until` is required and called as `until(page, { signal: operationSignal })`;
-one-argument predicates also work. Only literal `true` matches, not a truthy
-string or object. The first check runs immediately; subsequent checks are serial,
-after `pollMs`, bounded by one monotonic deadline. Predicate errors before
-termination propagate unchanged. `timeoutMs` must be finite in `[0, 2147483647]`;
-`pollMs` must be finite in `(0, 2147483647]`. A supplied `signal` must be
-AbortSignal-compatible. Invalid arguments throw TypeError or RangeError without
-running the predicate; values are not coerced.
-
-At completion boundaries, cancellation takes priority over the deadline, and
-the deadline over a match. A pre-aborted signal runs no predicate and returns
-`cancelled`; a zero timeout runs no predicate and returns `timed_out` unless
-already aborted. Async predicates and delays are bounded by abort/deadline,
-without overlapping checks. The owned operation signal is aborted on every
-terminal exit; owned timers and external abort listeners are cleaned up.
-A non-cooperative predicate can remain pending after return; late rejection does
-not change the result or become an unhandled rejection. Cancellation cannot
-retract dispatched input or requests, or interrupt blocking synchronous code.
+```js
+await captcha.click(frame, { point: { x: frame.x + 28, y: frame.y + frame.height / 2 } });
+```
 
 ## Slider and puzzle drags
 
+Measure the handle and the target (for a puzzle, the gap the piece must fill)
+and drag between their centers:
+
 ```js
-const tree = await captcha.drag({ x: 150, y: 300 }, { x: 450, y: 300 }, { steps: 40 });
+const tree = await captcha.drag({ x: 412, y: 530 }, { x: 640, y: 530 });
 ```
 
-Endpoints must be finite viewport points. `steps` is a positive integer (default
-20); it controls intermediate movement, not whether the application accepts the
-result. Mouse release is attempted even if movement fails.
+The drag moves to the start, holds, presses, holds, moves in `steps` evenly
+spaced rounded points, holds, releases, then settles. The mouse is released
+even when a move fails. Read the returned tree to see whether the piece locked
+in; if it overshot, re-measure and drag again with the corrected target.
 
 ## Text and number captchas
 
+Read the challenge image, then type the answer into its input:
+
 ```js
-const text = await captcha.readText({ x: 100, y: 200, width: 200, height: 60 });
-if (text !== null) await page.locator("input[name=captcha]").fill(text);
+const imageBox = await page.locator("img.captcha").boundingBox();
+const text = await captcha.readText(imageBox);
+if (text) await page.locator("input[name=captcha]").fill(text);
 ```
 
-The built-in `macOSVisionOcr` uses macOS Vision via Swift. Elsewhere, inject an
-OCR function: `createCaptcha(page, { ocr: async (pngBuffer) => "recognized text" })`.
-`readText(bounds?)` screenshots a cropped region, or the whole viewport when
-bounds are absent, and returns OCR text or `null`, never a snapshot tree.
-Recognizing text is not proof of submission or acceptance.
+## Image-grid challenges
 
-## Image-grid challenges and diagnosis
+Take `page.annotatedScreenshot()`, decide which cells match the prompt, and
+click each with `createCua(page).click(x, y)`. Then click the verify button and
+check the next annotated screenshot for a new round or the solved state.
 
-`page.annotatedScreenshot()` overlays numbered boxes on interactive elements.
-Use the image to identify targets and `createCua(page)` for coordinate input;
-verify the application's result separately after submission.
+## Methods
 
-`click` and `drag` accept finite supported timer milliseconds as `settleMs`
-(default 3000, including 0 to disable the settling delay). They still take a
-snapshot with `settleMs: 0`; that delay is not a completion check or an overall
-timeout. If targeting fails, re-measure geometry. If input lands but acceptance
-does not follow, inspect the application state rather than assuming extra steps,
-a longer delay, or a different engine will solve it. See
-[CAPTCHA quality and comparison](../../docs/captcha-quality.md) for the limits.
+- `click(bounds, opts?)` - `bounds` is `{x, y, width, height}` with positive
+  finite size. Options:
+  - `point` - an explicit `{x, y}` inside the bounds; default is
+    `{ x: bounds.x + bounds.width * 0.15, y: bounds.y + bounds.height / 2 }`.
+  - `approachSteps` - positive integer; moves to the point through that many
+    intermediate pointer events before clicking. Default: no approach move.
+  - `settleMs` - wait before the snapshot, default 3000, 0 allowed.
+- `drag(from, to, opts?)` - two finite points. Options:
+  - `steps` - positive integer number of moves between the points, default 20.
+  - `holdMs` - pause before the press, after the press and before the release,
+    default 200, 0 allowed.
+  - `settleMs` - wait after the release before the snapshot, default 2000,
+    0 allowed.
+- `readText(bounds?)` - screenshots the region (the whole viewport when no
+  bounds are given) as PNG and returns the engine's text or `null`.
+- `waitFor({ until, timeoutMs?, pollMs?, signal? })` - see below.
+
+Invalid bounds, points, step counts or delays throw before any input is sent.
+
+## OCR engine
+
+`createCaptcha` picks the engine once, when it is created:
+
+1. `createCaptcha(page, { ocr })` - your own `async (pngBuffer) => string | null`.
+2. Otherwise, when `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are both
+   set, a vision model through an OpenAI-compatible chat completions endpoint.
+   `OMOWRIGHT_OCR_BASE_URL` changes the endpoint (default
+   `https://api.openai.com/v1`).
+3. Otherwise macOS Vision (`macOSVisionOcr`), which throws on other platforms.
+
+`createVisionOcr({ apiKey, model, baseUrl?, timeoutMs? })` builds the same
+vision engine for explicit use; it rejects with `VisionOcrError` (carrying the
+HTTP status when there is one) on a failed request, a malformed response or a
+timeout (default 30000 ms).
+
+## Waiting on an application condition
+
+This step is optional. When the application exposes a signal that it accepted
+the challenge, wait on it instead of re-reading trees:
+
+```js
+await captcha.click(frame, { settleMs: 0 });
+const result = await captcha.waitFor({
+  until: (page) => page.evaluate(`document.querySelector("#status")?.dataset.accepted === "true"`),
+  timeoutMs: 10000,
+});
+```
+
+`waitFor` returns `{ outcome: "matched" | "timed_out" | "cancelled", elapsedMs }`.
+Only a literal `true` from `until` matches; defaults are `timeoutMs` 10000 and
+`pollMs` 100. It sends no input and takes no snapshot.
+
+## Tips
+
+- Widgets inside cross-origin iframes are reached by viewport coordinates: measure
+  the iframe element's rectangle from the top-level page and click into it.
+- Use `page.annotatedScreenshot()` to see the current state when a tree is not
+  enough (image grids, puzzle positions, error banners).
+- If coordinates drift between measuring and clicking, pin the viewport
+  (`Emulation.setDeviceMetricsOverride` plus `page.refreshViewportSize()`) and
+  re-measure after any scroll, resize or reflow.

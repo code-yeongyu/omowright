@@ -37,7 +37,9 @@ export {
 } from "./cloak-profile.ts";
 export { compactSnapshot, snapshotTokens, toolSchemas } from "./llm.ts";
 export { createCua } from "./cua.ts";
-export { createCaptcha, macOSVisionOcr } from "./captcha.ts";
+export { createCaptcha } from "./captcha.ts";
+export { createVisionOcr, macOSVisionOcr, VisionOcrError } from "./captcha-ocr.ts";
+export type { VisionOcrConfig } from "./captcha-ocr.ts";
 export { BROWSER_EVENT_NAMES, createEvents } from "./events.ts";
 export { PAGE_EVENT_NAMES } from "./page-events.ts";
 export { AgentTabManager, createAgentTabs } from "./agent-tabs.ts";

@@ -241,13 +241,18 @@ on returned objects. Those are not independently registered kernel tools.
   `getVisibleScreenshot()` (base64 PNG). Use only when refs/locators cannot
   target the UI (canvas, custom controls, stale refs).
 - `createCaptcha(page, { ocr? })` — input, OCR, and explicit condition helpers,
-  not a general CAPTCHA solver. `click(bounds, opts?)` defaults to the center;
-  optional `opts.point` is an absolute top-level viewport CSS-pixel point inside
+  not a general CAPTCHA solver. `click(bounds, opts?)` defaults to the
+  left-center of the bounds (`x + width * 0.15`), where checkbox widgets draw
+  their checkbox, so the whole widget or iframe rectangle can be passed as is;
+  optional `opts.point` is any absolute top-level viewport CSS-pixel point inside
   the bounds. Positive integer `opts.approachSteps` adds intermediate movement,
-  not a human-likeness guarantee. Re-measure after scrolling/resizing; iframe
-  bounds alone do not locate a checkbox. `drag(from, to, {steps?, settleMs?})`
-  defaults to 20 steps. Both return a compact snapshot tree string after
-  settling (`settleMs` defaults to 3000ms, allows 0), not proof of acceptance.
+  not a human-likeness guarantee. Re-measure after scrolling/resizing.
+  `drag(from, to, {steps?, holdMs?, settleMs?})` moves to `from`, holds, presses,
+  holds, moves through `steps` (default 20) rounded points, holds and releases
+  (release also runs when a move fails); `holdMs` defaults to 200. Both return a
+  compact snapshot tree string after settling (`settleMs` defaults to 3000ms for
+  `click` and 2000ms for `drag`, allows 0); read it to see whether the challenge
+  cleared.
   `waitFor({until, timeoutMs = 10000, pollMs = 100, signal?})` separately returns
   `{outcome: "matched" | "timed_out" | "cancelled", elapsedMs}`, with no tree.
   Use `click(bounds, {settleMs: 0})`, then an application-specific acceptance
@@ -256,9 +261,11 @@ on returned objects. Those are not independently registered kernel tools.
   cancellation cannot retract dispatched input/requests or interrupt blocking
   synchronous code. Take `page.screenshot()` separately for visual evidence.
   `readText(bounds?)` OCRs a screenshot region and returns text or `null`, never
-  a tree. It defaults to macOS Vision (`macOSVisionOcr`); pass
-  `ocr: async (pngBuffer) => string` on other platforms or to use a vision model.
-  Full bounds, timing, cancellation, and acceptance examples:
+  a tree. Without `ocr`, it uses a vision model through an OpenAI-compatible
+  endpoint when `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are set
+  (`OMOWRIGHT_OCR_BASE_URL` optional; see `createVisionOcr`), else macOS Vision
+  (`macOSVisionOcr`); pass `ocr: async (pngBuffer) => string` for anything else.
+  Full bounds, timing, and engine details:
   [CAPTCHA skill](presets/captcha/SKILL.md).
 - `createChromeApi(connection, { profilePath?, downloadDir? })` — Chrome
   MV3-shaped APIs: `tabs.query/get`, `windows.get/getCurrent/getAll` (no

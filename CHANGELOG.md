@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0
+
+### Breaking
+
+- `captcha.click(bounds)` now clicks the left-center of the bounds (`x + width * 0.15`, vertical middle) instead of the geometric center. Checkbox widgets draw the checkbox at the left of their frame, so the whole widget or iframe rectangle now lands on it.
+
+  Migration: pass the center explicitly to keep the old target.
+
+  ```ts
+  await captcha.click(bounds, { point: { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 } });
+  ```
+
+- `captcha.drag(from, to)` now dispatches its own rounded intermediate moves instead of passing `{ steps }` to `page.mouse.move`, pauses `holdMs` (new, default 200) before the press, after it and before the release, and settles for 2000 ms instead of 3000 ms.
+
+  Migration: restore the old timing with `settleMs` and drop the pauses with `holdMs`.
+
+  ```ts
+  await captcha.drag(from, to, { settleMs: 3000, holdMs: 0 });
+  ```
+
+- Without `options.ocr`, `createCaptcha` now uses a vision model through an OpenAI-compatible chat completions endpoint when `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are both set (`OMOWRIGHT_OCR_BASE_URL` optional), and macOS Vision only otherwise. The engine is chosen once, at creation. `createVisionOcr`, `VisionOcrConfig` and `VisionOcrError` are new exports.
+
+  Migration: pin an engine explicitly to keep the old behavior regardless of the environment.
+
+  ```ts
+  import { createCaptcha, macOSVisionOcr } from "omowright";
+  const captcha = createCaptcha(page, { ocr: macOSVisionOcr });
+  ```
+
 ## 0.4.0
 
 ### Breaking
