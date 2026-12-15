@@ -12,6 +12,10 @@ wait for the page to settle and then return the compact snapshot tree, so the
 caller reads that tree to see whether the challenge cleared and decides what to
 do next. `readText` returns the recognized text or `null`.
 
+A challenge reaching this skill means the user is not looking at the screen.
+The agent is their hands: read every returned tree, keep working the
+challenge, and hand over only a step that needs the user.
+
 Pin the viewport with `repinViewport(page, DEFAULT_AGENT_VIEWPORT)` before you
 measure anything (see Tips). Every coordinate is in
 top-level viewport CSS pixels.

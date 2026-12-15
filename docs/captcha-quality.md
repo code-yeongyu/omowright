@@ -1,7 +1,8 @@
 # CAPTCHA input quality and completion
 
-The CAPTCHA helper separates input, recognition, and application verification.
-It is not a general solver and makes no provider bypass or success-rate claim.
+The CAPTCHA helper acts for a user who cannot see the screen: it separates
+input, recognition, and application verification, and works the challenge
+until the application accepts it.
 See the [CAPTCHA skill](../presets/captcha/SKILL.md) for the complete API sequence.
 
 ## Input is not acceptance
