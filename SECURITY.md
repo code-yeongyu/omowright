@@ -75,8 +75,6 @@ into a page, so an endpoint should only pass paths the user chose.
 
 ### Out of scope
 
-- CAPTCHA helpers are input and OCR aids with a human fallback, not a solver.
-  omowright makes no claim about bypassing any provider.
 - The CloakBrowser binary is a separately licensed third-party build. The
   install docs pin the Python wrapper version; omowright runs the binary it
   finds.
