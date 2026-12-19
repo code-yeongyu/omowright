@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import { parseSync } from "oxc-parser";
+import ts from "typescript-5";
 
 // The landmines testing rules in scripts/oxlint/ (ported from interfere-inc/landmines, MIT; see each
 // file's header), ratcheted per file: each file's count must match the baseline exactly. A rise
@@ -24,9 +24,25 @@ const DIRECTIVE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)
 const NAMES_A_RULE = /\b(?:no-fixed-sleep|no-flake-masking|no-module-mock)\b/;
 
 export const countSuppressions = (file: string, source: string): number => {
+  if (!source.includes("lint-disable")) return 0;
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const comments = new Map<number, ts.CommentRange>();
+  // Only inspect trivia before parsed tokens, including EOF. Scanning raw text would
+  // mistake comment-like text inside template literals for real directives.
+  const visit = (node: ts.Node): void => {
+    if (!ts.isToken(node)) {
+      for (const child of node.getChildren(tree)) visit(child);
+      return;
+    }
+    const pos = node.getFullStart();
+    for (const range of ts.getLeadingCommentRanges(source, pos) ?? []) comments.set(range.pos, range);
+    for (const range of ts.getTrailingCommentRanges(source, pos) ?? []) comments.set(range.pos, range);
+  };
+  visit(tree);
   let count = 0;
-  for (const comment of parseSync(file, source).comments) {
-    const rest = DIRECTIVE.exec(comment.value)?.[1] ?? null;
+  for (const { pos, end, kind } of comments.values()) {
+    const text = source.slice(pos + 2, kind === ts.SyntaxKind.MultiLineCommentTrivia ? end - 2 : end);
+    const rest = DIRECTIVE.exec(text)?.[1] ?? null;
     if (rest === null) continue;
     const list = rest.split("--")[0]?.trim() ?? "";
     if (list === "" || NAMES_A_RULE.test(list)) count += 1;
