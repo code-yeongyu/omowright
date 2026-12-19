@@ -77,7 +77,6 @@
     "acorn": "8.19.2",
     "gpt-tokenizer": "4.1.2",
     "husky": "9.1.7",
-    "oxc-parser": "0.163.0",
     "typescript": "7.1.2",
     "typescript-5": "npm:typescript@5.9.3"
   },

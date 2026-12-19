@@ -68,6 +68,8 @@ test("counts every disable comment that names a ratcheted rule or disables every
     `${block}\n  eslint-disable-next-line omowright-testing/no-module-mock\n*/`,
   ].join("\n");
   assert.equal(countSuppressions("probe.ts", source), 6);
+  assert.equal(countSuppressions("probe.ts", `const text = \`\n${line} eslint-disable\n\`;`), 0);
+  assert.equal(countSuppressions("probe.ts", `const x = 1; ${block} eslint-disable */ ${line} oxlint-disable`), 2);
   assert.equal(countSuppressions("probe.ts", "const x = 1;\n"), 0);
 });
 
