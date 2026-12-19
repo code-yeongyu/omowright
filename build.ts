@@ -1,9 +1,8 @@
 /**
  * Builds what npm publishes: `package.json` `exports` and `bin` point at `dist/`.
  *
- * Declarations are emitted by `typescript-5`: `bun check` (the type gate) emits nothing, and
- * TypeScript 7 refuses the anonymous class `createOmOPageClass` returns (one TS4094 per
- * private field) and writes no `dist/index.d.ts`.
+ * Declarations are emitted by TypeScript 7 (`node_modules/typescript/bin/tsc`): `bun check`
+ * (the type gate) performs typechecking only and emits no `.d.ts` files.
  *
  * `bun build.ts --only=js,assets,bin` runs a subset; the default runs every step.
  */
@@ -23,7 +22,7 @@ import path from "node:path";
 const ROOT = path.dirname(new URL(import.meta.url).pathname);
 const DIST = path.join(ROOT, "dist");
 const STAGE = path.join(ROOT, ".build");
-const DECLARATION_COMPILER = path.join(ROOT, "node_modules", "typescript-5", "lib", "tsc.js");
+const DECLARATION_COMPILER = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
 const JS_ENTRY = path.join(ROOT, "src/index.ts");
 const RUNTIME_ASSETS = ["src/page-bundle.js"] as const;
 const BIN_ENTRY = "bin/omowright-cloak.ts";
