@@ -7,7 +7,7 @@ import { parseSync } from "oxc-parser";
 // The landmines testing rules in scripts/oxlint/ (ported from interfere-inc/landmines, MIT; see each
 // file's header), ratcheted per file: each file's count must match the baseline exactly. A rise
 // fails, and so does a drop until the baseline is lowered in the same change, so a removed site
-// cannot come back. The strictness rules are not here: `oxlint --deny-warnings` with .oxlintrc.json
+// cannot come back. The strictness rules are not here: `bun lint --no-script --deny-warnings` with .oxlintrc.json
 // already holds them at zero.
 export const RATCHET_RULES = [
   "omowright-testing/no-fixed-sleep",
@@ -18,7 +18,7 @@ export const RATCHET_RULES = [
 // A disable comment hides a finding from the linter, so it is counted as an extra value: one that
 // names one of the ratcheted rules, or a bare one that turns every rule off for its line or file.
 export const SUPPRESSION = "disable-directive";
-// A directive is a comment whose text starts with the directive word, as oxlint reads it. The
+// A directive is a comment whose text starts with the directive word, as Bun reads it. The
 // comments come from the parser, so a directive inside a string or template never counts.
 const DIRECTIVE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)([\s\S]*)$/;
 const NAMES_A_RULE = /\b(?:no-fixed-sleep|no-flake-masking|no-module-mock)\b/;
@@ -101,7 +101,7 @@ const run = (root: string, command: string, args: readonly string[]) =>
   spawnSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
 
 // A diagnostic with no rule code is a parse error: that file's findings cannot be counted. A file
-// oxlint was given but did not lint (`skipped`) cannot be counted either.
+// Bun was given but did not lint (`skipped`) cannot be counted either.
 type Lint = { readonly counts: Counts; readonly unparsed: readonly string[]; readonly skipped: number };
 
 export const lint = (root: string): Lint => {
@@ -126,12 +126,12 @@ export const lint = (root: string): Lint => {
       ...batch,
     ]);
     if (result.error !== undefined || (result.status !== 0 && result.status !== 1))
-      throw new Error(`oxlint failed (status ${String(result.status)}): ${result.stderr}`);
+      throw new Error(`bun lint failed (status ${String(result.status)}): ${result.stderr}`);
     const parsed: { readonly diagnostics: readonly Diagnostic[]; readonly number_of_files: number } = JSON.parse(
       result.stdout,
     );
     diagnostics.push(...parsed.diagnostics);
-    // --no-ignore does not reach a config's ignorePatterns, so a file oxlint skips is caught here.
+    // --no-ignore does not reach a config's ignorePatterns, so a file Bun skips is caught here.
     skipped += batch.length - parsed.number_of_files;
   }
   const ruled = diagnostics.flatMap((diagnostic) =>
@@ -159,7 +159,7 @@ const main = () => {
   }
   if (skipped > 0) {
     console.error(
-      `lint-ratchet: oxlint skipped ${skipped} tracked file(s), so their counts would drop silently; remove the ignorePatterns entry and exclude files in ratchetedFiles instead.`,
+      `lint-ratchet: bun lint skipped ${skipped} tracked file(s), so their counts would drop silently; remove the ignorePatterns entry and exclude files in ratchetedFiles instead.`,
     );
     process.exit(1);
   }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2
+
+### Changed
+
+- Require Bun 1.5 or newer, run lint and formatting with Bun, and update runtime and development dependencies. Node consumers still use the bundled JavaScript and generated declarations.
+
 ## 0.5.1
 
 ### Changed
