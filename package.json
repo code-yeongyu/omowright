@@ -50,8 +50,9 @@
     "test:node": "bun scripts/node-test.ts",
     "test:cloak-profile": "bun test test/cloak-profile.test.ts test/cloak-profile.integration.test.ts",
     "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
+    "typecheck:ts": "bun node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
     "typecheck:control": "bun scripts/typecheck-control.ts",
-    "check": "bun scripts/bsk-protocol.ts --check && bun run typecheck:control && bun run typecheck && bun run lint && bun run fmt:check",
+    "check": "bun scripts/bsk-protocol.ts --check && bun run typecheck:control && bun run typecheck && bun run typecheck:ts && bun run lint && bun run fmt:check",
     "lint": "bun lint --no-script --deny-warnings src bin bridge test scripts && bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
     "lint:fix": "bun lint --no-script --fix src bin bridge test scripts",
@@ -77,6 +78,7 @@
     "gpt-tokenizer": "4.1.2",
     "husky": "9.1.7",
     "oxc-parser": "0.163.0",
+    "typescript": "7.1.2",
     "typescript-5": "npm:typescript@5.9.3"
   },
   "engines": {

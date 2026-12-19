@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
@@ -69,14 +69,22 @@ async function waitForMarker(marker: string, timeoutMs: number) {
   }
 }
 
-before(() => {
-  if (process.platform !== "win32") return;
-  dir = mkdtempSync(path.join(tmpdir(), "bsk-task-"));
-  writeFileSync(path.join(dir, "fake-bsk.mjs"), FAKE_BSK);
-  mkdirSync(path.join(dir, "bin & (x)"));
-  bskBin = path.join(dir, "bin & (x)", "bsk.exe");
-  execFileSync("bun", ["build", "--compile", path.join(dir, "fake-bsk.mjs"), "--outfile", bskBin], { stdio: "ignore" });
-});
+// On Windows fixture compilation alone can exceed Bun's five-second hook limit.
+// Bound the compiler separately; the scheduled-task and marker deadlines stay unchanged.
+if (process.platform === "win32") {
+  try {
+    dir = mkdtempSync(path.join(tmpdir(), "bsk-task-"));
+    writeFileSync(path.join(dir, "fake-bsk.mjs"), FAKE_BSK);
+    mkdirSync(path.join(dir, "bin & (x)"));
+    bskBin = path.join(dir, "bin & (x)", "bsk.exe");
+    execFileSync("bun", ["build", "--compile", path.join(dir, "fake-bsk.mjs"), "--outfile", bskBin], {
+      timeout: 30_000,
+    });
+  } catch (error) {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
 
 // A case that times out leaves its body running, and the runner can exit before that body's cleanup
 // does, so every task a case registered is also removed here.
