@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
-import ts from "typescript-5";
+import { LanguageVariant, SyntaxKind } from "typescript/ast";
+import { createScanner } from "typescript/ast/scanner";
 
 // The landmines testing rules in scripts/oxlint/ (ported from interfere-inc/landmines, MIT; see each
 // file's header), ratcheted per file: each file's count must match the baseline exactly. A rise
@@ -23,25 +24,38 @@ export const SUPPRESSION = "disable-directive";
 const DIRECTIVE = /^[\s*]*(?:oxlint|eslint)-disable(?:-next-line|-line)?(?:\s|$)([\s\S]*)$/;
 const NAMES_A_RULE = /\b(?:no-fixed-sleep|no-flake-masking|no-module-mock)\b/;
 
-export const countSuppressions = (file: string, source: string): number => {
+export const countSuppressions = (_file: string, source: string): number => {
   if (!source.includes("lint-disable")) return 0;
-  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
-  const comments = new Map<number, ts.CommentRange>();
-  // Only inspect trivia before parsed tokens, including EOF. Scanning raw text would
-  // mistake comment-like text inside template literals for real directives.
-  const visit = (node: ts.Node): void => {
-    if (!ts.isToken(node)) {
-      for (const child of node.getChildren(tree)) visit(child);
-      return;
-    }
-    const pos = node.getFullStart();
-    for (const range of ts.getLeadingCommentRanges(source, pos) ?? []) comments.set(range.pos, range);
-    for (const range of ts.getTrailingCommentRanges(source, pos) ?? []) comments.set(range.pos, range);
-  };
-  visit(tree);
+  const scanner = createScanner(false, LanguageVariant.Standard, source);
+  // Track brace depth inside template expressions so closing braces re-scan as template text,
+  // preventing comment-like text inside template literals from being misread as directives.
+  const templateBraceDepths: number[] = [];
   let count = 0;
-  for (const { pos, end, kind } of comments.values()) {
-    const text = source.slice(pos + 2, kind === ts.SyntaxKind.MultiLineCommentTrivia ? end - 2 : end);
+  for (;;) {
+    let token = scanner.scan();
+    if (token === SyntaxKind.EndOfFile) break;
+    if (token === SyntaxKind.TemplateHead) {
+      templateBraceDepths.push(0);
+      continue;
+    }
+    if (token === SyntaxKind.OpenBraceToken && templateBraceDepths.length > 0) {
+      templateBraceDepths[templateBraceDepths.length - 1] =
+        (templateBraceDepths[templateBraceDepths.length - 1] ?? 0) + 1;
+      continue;
+    }
+    if (token === SyntaxKind.CloseBraceToken && templateBraceDepths.length > 0) {
+      const top = templateBraceDepths[templateBraceDepths.length - 1] ?? 0;
+      if (top === 0) {
+        token = scanner.reScanTemplateToken(false);
+        if (token === SyntaxKind.TemplateTail) templateBraceDepths.pop();
+      } else {
+        templateBraceDepths[templateBraceDepths.length - 1] = top - 1;
+      }
+      continue;
+    }
+    if (token !== SyntaxKind.SingleLineCommentTrivia && token !== SyntaxKind.MultiLineCommentTrivia) continue;
+    const raw = scanner.getTokenText();
+    const text = raw.slice(2, token === SyntaxKind.MultiLineCommentTrivia ? -2 : undefined);
     const rest = DIRECTIVE.exec(text)?.[1] ?? null;
     if (rest === null) continue;
     const list = rest.split("--")[0]?.trim() ?? "";

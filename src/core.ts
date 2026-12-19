@@ -523,411 +523,397 @@ type CdpWireMessage = CdpWireResponse | CdpWireEvent | null;
 function isCdpWireResponse(message: CdpWireResponse | CdpWireEvent): message is CdpWireResponse {
   return typeof message.id == `number`;
 }
-function createBrowserCdpCommandErrorClass() {
-  return class BrowserCdpCommandError extends Error {
-    method: string;
-    code: number | undefined;
-    data: unknown;
-    constructor(xn: string, jn?: number, Vn?: unknown, qn?: string) {
-      super(qn ?? `CDP command failed: ${xn}`);
-      this.method = xn;
-      this.code = jn;
-      this.data = Vn;
-    }
-  };
+class BrowserCdpCommandError extends Error {
+  method: string;
+  code: number | undefined;
+  data: unknown;
+  constructor(xn: string, jn?: number, Vn?: unknown, qn?: string) {
+    super(qn ?? `CDP command failed: ${xn}`);
+    this.method = xn;
+    this.code = jn;
+    this.data = Vn;
+  }
 }
-type BrowserCdpCommandError = InstanceType<typeof BrowserCdpCommandError>;
-function createCdpClientClass() {
-  return class CdpClient {
-    cdpUrl: string;
-    logId: string;
-    #dialogPolicy: DialogPolicy;
-    #e: CdpAuthorizer | undefined;
-    #t: number;
-    #n: number[];
-    #r: WebSocket | null = null;
-    #i: Promise<void> | null = null;
-    #a: ReturnType<typeof setTimeout> | null = null;
-    #o = !1;
-    #s = 1;
-    #c = new Map<number, PendingCdpCommand>();
-    #closedSessions = new Set<string | undefined>();
-    #l = new Emittery<CdpEventEnvelope>();
-    #u = !1;
-    #closedEpoch = 0;
-    transportEvents = new Emittery();
-    constructor(xn: CdpClientOptions = {}) {
-      if (typeof xn.cdpUrl != `string` || xn.cdpUrl === ``)
-        throw TypeError(
-          `CdpClient requires a cdpUrl: there is no default endpoint, so a missing URL can never reach a browser on 127.0.0.1:9222`,
-        );
-      ((this.cdpUrl = normalizeBaseUrl(xn.cdpUrl)),
-        (this.logId = xn.logId ?? `cdp-${Date.now()}`),
-        (this.#e = xn.authorizer),
-        (this.#t = xn.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS),
-        (this.#n = xn.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS),
-        (this.#dialogPolicy = normalizeDialogPolicy(xn.dialogPolicy)));
+class CdpClient {
+  cdpUrl: string;
+  logId: string;
+  #dialogPolicy: DialogPolicy;
+  #e: CdpAuthorizer | undefined;
+  #t: number;
+  #n: number[];
+  #r: WebSocket | null = null;
+  #i: Promise<void> | null = null;
+  #a: ReturnType<typeof setTimeout> | null = null;
+  #o = !1;
+  #s = 1;
+  #c = new Map<number, PendingCdpCommand>();
+  #closedSessions = new Set<string | undefined>();
+  #l = new Emittery<CdpEventEnvelope>();
+  #u = !1;
+  #closedEpoch = 0;
+  transportEvents = new Emittery();
+  constructor(xn: CdpClientOptions = {}) {
+    if (typeof xn.cdpUrl != `string` || xn.cdpUrl === ``)
+      throw TypeError(
+        `CdpClient requires a cdpUrl: there is no default endpoint, so a missing URL can never reach a browser on 127.0.0.1:9222`,
+      );
+    ((this.cdpUrl = normalizeBaseUrl(xn.cdpUrl)),
+      (this.logId = xn.logId ?? `cdp-${Date.now()}`),
+      (this.#e = xn.authorizer),
+      (this.#t = xn.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS),
+      (this.#n = xn.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS),
+      (this.#dialogPolicy = normalizeDialogPolicy(xn.dialogPolicy)));
+  }
+  get dialogPolicy() {
+    return this.#dialogPolicy;
+  }
+  setDialogPolicy(xn: DialogPolicy) {
+    this.#dialogPolicy = normalizeDialogPolicy(xn);
+  }
+  get isConnected() {
+    return this.#r?.readyState === WebSocket.OPEN;
+  }
+  start() {
+    let Kn = this.#closedEpoch;
+    this.#o ||
+      ((this.#o = !0),
+      this.ensureConnected().catch((xn) => {
+        this.#closedEpoch === Kn && (console.warn(`[${this.logId}] Initial CDP connect failed`, xn), this.#b());
+      }));
+  }
+  async discoverVersion(xn: CdpDiscoveryOptions = {}) {
+    return await this.#f(this.#d(`/json/version`), jsonVersionSchema, xn);
+  }
+  async discoverTargets(xn: CdpDiscoveryOptions = {}) {
+    return await this.#f(this.#d(`/json/list`), array(jsonTargetSchema), xn);
+  }
+  async ensureConnected() {
+    if (((this.#o = !0), this.isConnected)) return;
+    if (this.#i) {
+      await this.#i;
+      return;
     }
-    get dialogPolicy() {
-      return this.#dialogPolicy;
+    let xn = this.#g();
+    this.#i = xn;
+    try {
+      await xn;
+    } finally {
+      this.#i === xn && (this.#i = null);
     }
-    setDialogPolicy(xn: DialogPolicy) {
-      this.#dialogPolicy = normalizeDialogPolicy(xn);
-    }
-    get isConnected() {
-      return this.#r?.readyState === WebSocket.OPEN;
-    }
-    start() {
-      let Kn = this.#closedEpoch;
-      this.#o ||
-        ((this.#o = !0),
-        this.ensureConnected().catch((xn) => {
-          this.#closedEpoch === Kn && (console.warn(`[${this.logId}] Initial CDP connect failed`, xn), this.#b());
-        }));
-    }
-    async discoverVersion(xn: CdpDiscoveryOptions = {}) {
-      return await this.#f(this.#d(`/json/version`), jsonVersionSchema, xn);
-    }
-    async discoverTargets(xn: CdpDiscoveryOptions = {}) {
-      return await this.#f(this.#d(`/json/list`), array(jsonTargetSchema), xn);
-    }
-    async ensureConnected() {
-      if (((this.#o = !0), this.isConnected)) return;
-      if (this.#i) {
-        await this.#i;
-        return;
-      }
-      let xn = this.#g();
-      this.#i = xn;
-      try {
-        await xn;
-      } finally {
-        this.#i === xn && (this.#i = null);
-      }
-    }
-    send<M extends string>(xn: M, jn?: object, Vn?: string, qn?: CdpSendOptions): Promise<CdpResult<M>>;
-    async send(xn: string, jn?: unknown, Vn?: string, qn: CdpSendOptions = {}): Promise<unknown> {
-      if (xn === `Target.createTarget` && qn.capability !== targetCreationCapability)
-        throw Error(`Target.createTarget is reserved for createAgentTabs`);
-      let Jn = getCurrentReplAbortSignal();
+  }
+  send<M extends string>(xn: M, jn?: object, Vn?: string, qn?: CdpSendOptions): Promise<CdpResult<M>>;
+  async send(xn: string, jn?: unknown, Vn?: string, qn: CdpSendOptions = {}): Promise<unknown> {
+    if (xn === `Target.createTarget` && qn.capability !== targetCreationCapability)
+      throw Error(`Target.createTarget is reserved for createAgentTabs`);
+    let Jn = getCurrentReplAbortSignal();
+    if (Jn?.aborted) throw createAbortError$1();
+    if (xn.startsWith(`OmO.`)) {
+      let Vn = await sendCommandToExtension({ method: xn, params: jn }, { ...qn.extensionBridge, signal: Jn });
       if (Jn?.aborted) throw createAbortError$1();
-      if (xn.startsWith(`OmO.`)) {
-        let Vn = await sendCommandToExtension({ method: xn, params: jn }, { ...qn.extensionBridge, signal: Jn });
-        if (Jn?.aborted) throw createAbortError$1();
-        return Vn;
-      }
-      await this.ensureConnected();
-      if (this.#closedSessions.has(Vn) && xn !== `Page.close`)
-        throw new CdpSessionDetachedError(`Page closed: ${xn}`, { method: xn, sessionId: Vn });
-      let Yn = this.#r;
-      if (!Yn || Yn.readyState !== WebSocket.OPEN) throw Error(`CDP websocket is not connected`);
-      let Zn = this.#s++,
-        Qn: CdpWireCommand = { id: Zn, method: xn };
-      (jn !== void 0 && (Qn.params = jn), Vn && (Qn.sessionId = Vn));
-      let { promise: ei, reject: ti, resolve: ni } = Promise.withResolvers<unknown>(),
-        ri = qn.timeoutMs ?? this.#t,
-        ii =
-          ri > 0
-            ? setTimeout(() => {
-                (this.#c.delete(Zn), ti(Error(`CDP command timeout: ${String(xn)}`)));
-              }, ri)
-            : void 0,
-        ai = Jn
-          ? () => {
-              (ii && clearTimeout(ii), this.#c.delete(Zn), ti(createAbortError$1()));
-            }
-          : void 0;
-      if (
-        (this.#c.set(Zn, { method: String(xn), sessionId: Vn, reject: ti, resolve: ni, timeout: ii }),
-        Jn?.addEventListener(`abort`, ai ?? noop, { once: !0 }),
-        Jn?.aborted)
-      )
-        return (ai?.(), await ei);
-      try {
-        Yn.send(JSON.stringify(Qn));
-      } catch (xn) {
-        throw (
-          ii && clearTimeout(ii),
-          this.#c.delete(Zn),
-          ai && Jn?.removeEventListener(`abort`, ai),
-          xn instanceof Error ? xn : Error(String(xn))
-        );
-      }
-      try {
-        return await ei;
-      } finally {
-        ai && Jn?.removeEventListener(`abort`, ai);
-      }
+      return Vn;
     }
-    closeSession(sessionId: string) {
-      this.#closedSessions.add(sessionId);
-      for (const [id, entry] of this.#c) {
-        if (entry.sessionId !== sessionId) continue;
-        clearTimeout(entry.timeout);
-        this.#c.delete(id);
-        entry.reject(new CdpSessionDetachedError(`Page closed: ${entry.method}`, { method: entry.method, sessionId }));
-      }
-    }
-    on<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>, meta: CdpClientEventMeta) => unknown): CdpUnsubscribe;
-    on(xn: string, jn: (payload: unknown, meta: CdpClientEventMeta) => unknown): CdpUnsubscribe {
-      return this.#l.on(xn, ({ data: xn }) => jn(xn.payload, xn.meta));
-    }
-    async close() {
-      ((this.#o = !1), this.#closedEpoch++, (this.#i = null), (this.#a &&= (clearTimeout(this.#a), null)));
-      let xn = this.#r;
-      if (((this.#r = null), this.#x(Error(`CDP client closed`)), xn && xn.readyState <= WebSocket.OPEN))
-        try {
-          xn?.close(1e3, `client closing`);
-        } catch {}
-    }
-    #d(xn: string) {
-      let jn = new URL(this.cdpUrl);
-      return isWebSocketUrl(this.cdpUrl)
-        ? ((jn.protocol = jn.protocol === `wss:` ? `https:` : `http:`),
-          (jn.pathname = xn),
-          (jn.search = ``),
-          jn.toString())
-        : ((jn.pathname = xn), (jn.search = ``), jn.toString());
-    }
-    async #f<S extends z.ZodType>(xn: string, jn: S, Vn: CdpDiscoveryOptions = {}): Promise<z.output<S>> {
-      let qn = await this.#p(Vn),
-        Jn = await fetch(xn, { headers: qn });
-      if ((Jn.status === 401 || Jn.status === 403) && this.#e && !Vn.forceRefresh)
-        return await this.#f(xn, jn, { forceRefresh: !0 });
-      if (!Jn.ok) throw Error(`CDP discovery request failed (${Jn.status} ${Jn.statusText})`);
-      return jn.parse(await Jn.json());
-    }
-    async #p(xn: CdpDiscoveryOptions = {}): Promise<Record<string, string>> {
-      return this.#e ? { Authorization: await this.#e.resolveAuthorization(xn) } : {};
-    }
-    async #m(xn: CdpDiscoveryOptions = {}) {
-      let jn = await this.#p(xn);
-      return isWebSocketUrl(this.cdpUrl)
-        ? { headers: jn, wsUrl: this.cdpUrl }
-        : { headers: jn, wsUrl: (await this.discoverVersion(xn)).webSocketDebuggerUrl };
-    }
-    async #g() {
-      let xn: unknown = null,
-        jn = !1,
-        Kn = this.#closedEpoch;
-      for (let Vn of this.#n) {
-        if ((Vn > 0 && (await sleep$12(Vn)), this.#closedEpoch !== Kn)) throw Error(`CDP client closed`);
-        try {
-          await this.#_({ forceRefresh: jn }, Kn);
-          return;
-        } catch (Vn) {
-          if (this.#closedEpoch !== Kn) throw Error(`CDP client closed`);
-          let qn = Vn ?? Error(`Unknown error`);
-          ((xn = qn), isAuthorizationError(qn) && (jn = !0));
-        }
-      }
-      throw xn instanceof Error ? xn : Error(String(xn ?? `Failed to connect CDP websocket`));
-    }
-    async #_(xn: CdpDiscoveryOptions = {}, Kn = this.#closedEpoch) {
-      let { headers: jn, wsUrl: Vn } = await this.#m(xn);
-      if (this.#closedEpoch !== Kn) throw Error(`CDP client closed`);
-      await new Promise<void>((xn, qn) => {
-        let Jn = new WebSocket(Vn, { headers: jn }),
-          Yn = !1,
-          Zn = (xn: unknown) => {
-            Yn || ((Yn = !0), qn(xn));
-          };
-        (Jn.addEventListener(`open`, () => {
-          if (!Yn) {
-            if (((Yn = !0), this.#closedEpoch !== Kn)) {
-              try {
-                Jn.close(1e3, `client closed`);
-              } catch {}
-              qn(Error(`CDP client closed`));
-              return;
-            }
-            (this.#v(Jn), xn());
+    await this.ensureConnected();
+    if (this.#closedSessions.has(Vn) && xn !== `Page.close`)
+      throw new CdpSessionDetachedError(`Page closed: ${xn}`, { method: xn, sessionId: Vn });
+    let Yn = this.#r;
+    if (!Yn || Yn.readyState !== WebSocket.OPEN) throw Error(`CDP websocket is not connected`);
+    let Zn = this.#s++,
+      Qn: CdpWireCommand = { id: Zn, method: xn };
+    (jn !== void 0 && (Qn.params = jn), Vn && (Qn.sessionId = Vn));
+    let { promise: ei, reject: ti, resolve: ni } = Promise.withResolvers<unknown>(),
+      ri = qn.timeoutMs ?? this.#t,
+      ii =
+        ri > 0
+          ? setTimeout(() => {
+              (this.#c.delete(Zn), ti(Error(`CDP command timeout: ${String(xn)}`)));
+            }, ri)
+          : void 0,
+      ai = Jn
+        ? () => {
+            (ii && clearTimeout(ii), this.#c.delete(Zn), ti(createAbortError$1()));
           }
-        }),
-          Jn.addEventListener(`message`, (xn) => {
-            this.#r === Jn && this.#S(xn.data).catch(() => {});
-          }),
-          Jn.addEventListener(`close`, (xn) => {
-            (this.#r === Jn && this.#y(Jn),
-              Yn || Zn(Error(`CDP websocket closed during connect (${xn.code} ${xn.reason || `no reason`})`)));
-          }),
-          Jn.addEventListener(`error`, () => {
-            Zn(Error(`Failed to connect CDP websocket: ${Vn}`));
-          }));
-      });
+        : void 0;
+    if (
+      (this.#c.set(Zn, { method: String(xn), sessionId: Vn, reject: ti, resolve: ni, timeout: ii }),
+      Jn?.addEventListener(`abort`, ai ?? noop, { once: !0 }),
+      Jn?.aborted)
+    )
+      return (ai?.(), await ei);
+    try {
+      Yn.send(JSON.stringify(Qn));
+    } catch (xn) {
+      throw (
+        ii && clearTimeout(ii),
+        this.#c.delete(Zn),
+        ai && Jn?.removeEventListener(`abort`, ai),
+        xn instanceof Error ? xn : Error(String(xn))
+      );
     }
-    #v(xn: WebSocket) {
-      this.#a &&= (clearTimeout(this.#a), null);
-      let jn = this.#r;
-      if (
-        ((this.#r = xn),
-        this.send(`Target.setDiscoverTargets`, { discover: !0 }).catch(() => {}),
-        this.transportEvents.emit(this.#u ? `reconnected` : `connected`).catch((xn) => {
-          console.warn(`[${this.logId}] CDP transport listener failed`, xn);
-        }),
-        (this.#u = !0),
-        jn && jn !== xn && jn.readyState <= WebSocket.OPEN)
-      )
-        try {
-          jn?.close(1e3, `replaced`);
-        } catch {}
+    try {
+      return await ei;
+    } finally {
+      ai && Jn?.removeEventListener(`abort`, ai);
     }
-    #y(xn: WebSocket) {
-      let Kn = this.#closedEpoch;
-      this.#r === xn &&
-        ((this.#r = null),
-        this.#x(Error(`CDP websocket disconnected`)),
-        this.transportEvents.emit(`disconnected`).catch((xn) => {
-          console.warn(`[${this.logId}] CDP disconnect listener failed`, xn);
-        }),
-        this.#o &&
-          this.ensureConnected().catch((xn) => {
-            this.#closedEpoch === Kn && (console.warn(`[${this.logId}] CDP reconnect failed`, xn), this.#b());
-          }));
+  }
+  closeSession(sessionId: string) {
+    this.#closedSessions.add(sessionId);
+    for (const [id, entry] of this.#c) {
+      if (entry.sessionId !== sessionId) continue;
+      clearTimeout(entry.timeout);
+      this.#c.delete(id);
+      entry.reject(new CdpSessionDetachedError(`Page closed: ${entry.method}`, { method: entry.method, sessionId }));
     }
-    #b() {
-      if (!this.#o || this.isConnected || this.#i || this.#a) return;
-      let xn = this.#n[this.#n.length - 1] ?? 3e3;
-      let Kn = this.#closedEpoch;
-      this.#a = setTimeout(() => {
-        ((this.#a = null),
-          this.ensureConnected().catch((xn) => {
-            this.#closedEpoch === Kn && (console.warn(`[${this.logId}] Scheduled CDP reconnect failed`, xn), this.#b());
-          }));
-      }, xn);
+  }
+  on<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>, meta: CdpClientEventMeta) => unknown): CdpUnsubscribe;
+  on(xn: string, jn: (payload: unknown, meta: CdpClientEventMeta) => unknown): CdpUnsubscribe {
+    return this.#l.on(xn, ({ data: xn }) => jn(xn.payload, xn.meta));
+  }
+  async close() {
+    ((this.#o = !1), this.#closedEpoch++, (this.#i = null), (this.#a &&= (clearTimeout(this.#a), null)));
+    let xn = this.#r;
+    if (((this.#r = null), this.#x(Error(`CDP client closed`)), xn && xn.readyState <= WebSocket.OPEN))
+      try {
+        xn?.close(1e3, `client closing`);
+      } catch {}
+  }
+  #d(xn: string) {
+    let jn = new URL(this.cdpUrl);
+    return isWebSocketUrl(this.cdpUrl)
+      ? ((jn.protocol = jn.protocol === `wss:` ? `https:` : `http:`),
+        (jn.pathname = xn),
+        (jn.search = ``),
+        jn.toString())
+      : ((jn.pathname = xn), (jn.search = ``), jn.toString());
+  }
+  async #f<S extends z.ZodType>(xn: string, jn: S, Vn: CdpDiscoveryOptions = {}): Promise<z.output<S>> {
+    let qn = await this.#p(Vn),
+      Jn = await fetch(xn, { headers: qn });
+    if ((Jn.status === 401 || Jn.status === 403) && this.#e && !Vn.forceRefresh)
+      return await this.#f(xn, jn, { forceRefresh: !0 });
+    if (!Jn.ok) throw Error(`CDP discovery request failed (${Jn.status} ${Jn.statusText})`);
+    return jn.parse(await Jn.json());
+  }
+  async #p(xn: CdpDiscoveryOptions = {}): Promise<Record<string, string>> {
+    return this.#e ? { Authorization: await this.#e.resolveAuthorization(xn) } : {};
+  }
+  async #m(xn: CdpDiscoveryOptions = {}) {
+    let jn = await this.#p(xn);
+    return isWebSocketUrl(this.cdpUrl)
+      ? { headers: jn, wsUrl: this.cdpUrl }
+      : { headers: jn, wsUrl: (await this.discoverVersion(xn)).webSocketDebuggerUrl };
+  }
+  async #g() {
+    let xn: unknown = null,
+      jn = !1,
+      Kn = this.#closedEpoch;
+    for (let Vn of this.#n) {
+      if ((Vn > 0 && (await sleep$12(Vn)), this.#closedEpoch !== Kn)) throw Error(`CDP client closed`);
+      try {
+        await this.#_({ forceRefresh: jn }, Kn);
+        return;
+      } catch (Vn) {
+        if (this.#closedEpoch !== Kn) throw Error(`CDP client closed`);
+        let qn = Vn ?? Error(`Unknown error`);
+        ((xn = qn), isAuthorizationError(qn) && (jn = !0));
+      }
     }
-    #x(xn: unknown) {
-      for (let jn of this.#c.values()) (jn.timeout && clearTimeout(jn.timeout), jn.reject(xn));
-      this.#c.clear();
-    }
-    async #S(xn: string | Blob | ArrayBuffer | ArrayBufferView) {
-      let jn = typeof xn == `string` ? xn : xn instanceof Blob ? await xn.text() : new TextDecoder().decode(xn),
-        { data: Vn } = cdpWireMessageSchema.safeParse(JSON.parse(jn));
-      if (Vn) {
-        if (isCdpWireResponse(Vn)) {
-          let xn = this.#c.get(Vn.id);
-          if (!xn) return;
-          if ((this.#c.delete(Vn.id), xn.timeout && clearTimeout(xn.timeout), Vn.error)) {
-            let jn = Vn.error;
-            xn.reject(
-              new BrowserCdpCommandError(xn.method, jn.code, jn.data, jn.message ?? `CDP command failed: ${xn.method}`),
-            );
+    throw xn instanceof Error ? xn : Error(String(xn ?? `Failed to connect CDP websocket`));
+  }
+  async #_(xn: CdpDiscoveryOptions = {}, Kn = this.#closedEpoch) {
+    let { headers: jn, wsUrl: Vn } = await this.#m(xn);
+    if (this.#closedEpoch !== Kn) throw Error(`CDP client closed`);
+    await new Promise<void>((xn, qn) => {
+      let Jn = new WebSocket(Vn, { headers: jn }),
+        Yn = !1,
+        Zn = (xn: unknown) => {
+          Yn || ((Yn = !0), qn(xn));
+        };
+      (Jn.addEventListener(`open`, () => {
+        if (!Yn) {
+          if (((Yn = !0), this.#closedEpoch !== Kn)) {
+            try {
+              Jn.close(1e3, `client closed`);
+            } catch {}
+            qn(Error(`CDP client closed`));
             return;
           }
-          xn.resolve(Vn.result);
+          (this.#v(Jn), xn());
+        }
+      }),
+        Jn.addEventListener(`message`, (xn) => {
+          this.#r === Jn && this.#S(xn.data).catch(() => {});
+        }),
+        Jn.addEventListener(`close`, (xn) => {
+          (this.#r === Jn && this.#y(Jn),
+            Yn || Zn(Error(`CDP websocket closed during connect (${xn.code} ${xn.reason || `no reason`})`)));
+        }),
+        Jn.addEventListener(`error`, () => {
+          Zn(Error(`Failed to connect CDP websocket: ${Vn}`));
+        }));
+    });
+  }
+  #v(xn: WebSocket) {
+    this.#a &&= (clearTimeout(this.#a), null);
+    let jn = this.#r;
+    if (
+      ((this.#r = xn),
+      this.send(`Target.setDiscoverTargets`, { discover: !0 }).catch(() => {}),
+      this.transportEvents.emit(this.#u ? `reconnected` : `connected`).catch((xn) => {
+        console.warn(`[${this.logId}] CDP transport listener failed`, xn);
+      }),
+      (this.#u = !0),
+      jn && jn !== xn && jn.readyState <= WebSocket.OPEN)
+    )
+      try {
+        jn?.close(1e3, `replaced`);
+      } catch {}
+  }
+  #y(xn: WebSocket) {
+    let Kn = this.#closedEpoch;
+    this.#r === xn &&
+      ((this.#r = null),
+      this.#x(Error(`CDP websocket disconnected`)),
+      this.transportEvents.emit(`disconnected`).catch((xn) => {
+        console.warn(`[${this.logId}] CDP disconnect listener failed`, xn);
+      }),
+      this.#o &&
+        this.ensureConnected().catch((xn) => {
+          this.#closedEpoch === Kn && (console.warn(`[${this.logId}] CDP reconnect failed`, xn), this.#b());
+        }));
+  }
+  #b() {
+    if (!this.#o || this.isConnected || this.#i || this.#a) return;
+    let xn = this.#n[this.#n.length - 1] ?? 3e3;
+    let Kn = this.#closedEpoch;
+    this.#a = setTimeout(() => {
+      ((this.#a = null),
+        this.ensureConnected().catch((xn) => {
+          this.#closedEpoch === Kn && (console.warn(`[${this.logId}] Scheduled CDP reconnect failed`, xn), this.#b());
+        }));
+    }, xn);
+  }
+  #x(xn: unknown) {
+    for (let jn of this.#c.values()) (jn.timeout && clearTimeout(jn.timeout), jn.reject(xn));
+    this.#c.clear();
+  }
+  async #S(xn: string | Blob | ArrayBuffer | ArrayBufferView) {
+    let jn = typeof xn == `string` ? xn : xn instanceof Blob ? await xn.text() : new TextDecoder().decode(xn),
+      { data: Vn } = cdpWireMessageSchema.safeParse(JSON.parse(jn));
+    if (Vn) {
+      if (isCdpWireResponse(Vn)) {
+        let xn = this.#c.get(Vn.id);
+        if (!xn) return;
+        if ((this.#c.delete(Vn.id), xn.timeout && clearTimeout(xn.timeout), Vn.error)) {
+          let jn = Vn.error;
+          xn.reject(
+            new BrowserCdpCommandError(xn.method, jn.code, jn.data, jn.message ?? `CDP command failed: ${xn.method}`),
+          );
           return;
         }
-        if (typeof Vn.method == `string`) {
-          let xn = Vn.method,
-            jn: CdpEventEnvelope = { payload: Vn.params, meta: { sessionId: Vn.sessionId } };
-          if (xn === `Page.javascriptDialogOpening` && Vn.sessionId) {
-            let dialogSessionId = Vn.sessionId;
-            jn.meta.dialog = new Dialog(dialogOpeningParams(Vn.params), (dialogAction) =>
-              this.send(`Page.handleJavaScriptDialog`, dialogAction, dialogSessionId),
-            );
-          }
-          let dialog = jn.meta.dialog,
-            emitted = this.#l.emit(xn, jn).catch((jn) => {
-              console.warn(`[${this.logId}] CDP event listener failed for ${xn}`, jn);
-            });
-          dialog &&
-            emitted
-              .then(() => answerWithPolicy(dialog, this.#dialogPolicy, dialogPolicyParams(Vn.params)))
-              .catch(() => {});
+        xn.resolve(Vn.result);
+        return;
+      }
+      if (typeof Vn.method == `string`) {
+        let xn = Vn.method,
+          jn: CdpEventEnvelope = { payload: Vn.params, meta: { sessionId: Vn.sessionId } };
+        if (xn === `Page.javascriptDialogOpening` && Vn.sessionId) {
+          let dialogSessionId = Vn.sessionId;
+          jn.meta.dialog = new Dialog(dialogOpeningParams(Vn.params), (dialogAction) =>
+            this.send(`Page.handleJavaScriptDialog`, dialogAction, dialogSessionId),
+          );
         }
+        let dialog = jn.meta.dialog,
+          emitted = this.#l.emit(xn, jn).catch((jn) => {
+            console.warn(`[${this.logId}] CDP event listener failed for ${xn}`, jn);
+          });
+        dialog &&
+          emitted
+            .then(() => answerWithPolicy(dialog, this.#dialogPolicy, dialogPolicyParams(Vn.params)))
+            .catch(() => {});
       }
     }
-  };
+  }
 }
-type CdpClient = InstanceType<typeof CdpClient>;
-function createSessionManagerClass() {
-  return class SessionManager {
-    #e: CoreCdpTransport;
-    #t = new Map<string, string>();
-    #n = new Map<string, string>();
-    #r = new Map<string, Promise<string>>();
-    #i = new Set<string>();
-    #a: CdpUnsubscribe[];
-    constructor(xn: CoreCdpTransport) {
-      ((this.#e = xn),
-        (this.#a = [
-          this.#e.on(`Target.attachedToTarget`, (xn) => {
-            let jn = xn.targetInfo.targetId;
-            jn && this.#s(jn, xn.sessionId);
-          }),
-          this.#e.on(`Target.detachedFromTarget`, (xn) => {
-            let jn = xn.targetId ?? this.#n.get(xn.sessionId);
-            (this.#n.delete(xn.sessionId), jn && this.#t.get(jn) === xn.sessionId && this.#t.delete(jn));
-          }),
-        ]));
-    }
-    clear() {
-      (this.#t.clear(), this.#n.clear(), this.#r.clear());
-    }
-    async dispose() {
-      for (let xn of this.#a) xn();
-      (await Promise.allSettled(
-        [...this.#i].map((xn) => this.#e.send(`Target.detachFromTarget`, { sessionId: xn }).catch(() => {})),
-      ),
-        this.#i.clear(),
-        this.clear());
-    }
-    async discoverTargets() {
-      return await this.#e.discoverTargets();
-    }
-    async getPageTarget(xn: string) {
-      return (await this.discoverTargets()).find((jn) => jn.id === xn && jn.type === `page`) ?? null;
-    }
-    hasTargetSession(xn: string, jn: string) {
-      return this.#t.get(xn) === jn;
-    }
-    getTargetSession(xn: string) {
-      return this.#t.get(xn);
-    }
-    async resolvePageSession(xn: string, jn?: string): Promise<string> {
-      if (jn && this.hasTargetSession(xn, jn)) return jn;
-      let Vn = this.#t.get(xn);
-      if (Vn) return Vn;
-      let qn = this.#r.get(xn);
-      if (qn) return await qn;
-      let Jn = this.#o(xn).finally(() => {
-        this.#r.delete(xn);
-      });
-      return (this.#r.set(xn, Jn), await Jn);
-    }
-    async #o(xn: string) {
-      if (!(await this.getPageTarget(xn))) throw Error(`Tab ${xn} is no longer available.`);
-      let jn = await this.#e.send(`Target.attachToTarget`, { targetId: xn, flatten: !0 });
-      return (this.#i.add(jn.sessionId), this.#s(xn, jn.sessionId), jn.sessionId);
-    }
-    #s(xn: string, jn: string) {
-      (this.#t.set(xn, jn), this.#n.set(jn, xn));
-    }
-  };
+class SessionManager {
+  #e: CoreCdpTransport;
+  #t = new Map<string, string>();
+  #n = new Map<string, string>();
+  #r = new Map<string, Promise<string>>();
+  #i = new Set<string>();
+  #a: CdpUnsubscribe[];
+  constructor(xn: CoreCdpTransport) {
+    ((this.#e = xn),
+      (this.#a = [
+        this.#e.on(`Target.attachedToTarget`, (xn) => {
+          let jn = xn.targetInfo.targetId;
+          jn && this.#s(jn, xn.sessionId);
+        }),
+        this.#e.on(`Target.detachedFromTarget`, (xn) => {
+          let jn = xn.targetId ?? this.#n.get(xn.sessionId);
+          (this.#n.delete(xn.sessionId), jn && this.#t.get(jn) === xn.sessionId && this.#t.delete(jn));
+        }),
+      ]));
+  }
+  clear() {
+    (this.#t.clear(), this.#n.clear(), this.#r.clear());
+  }
+  async dispose() {
+    for (let xn of this.#a) xn();
+    (await Promise.allSettled(
+      [...this.#i].map((xn) => this.#e.send(`Target.detachFromTarget`, { sessionId: xn }).catch(() => {})),
+    ),
+      this.#i.clear(),
+      this.clear());
+  }
+  async discoverTargets() {
+    return await this.#e.discoverTargets();
+  }
+  async getPageTarget(xn: string) {
+    return (await this.discoverTargets()).find((jn) => jn.id === xn && jn.type === `page`) ?? null;
+  }
+  hasTargetSession(xn: string, jn: string) {
+    return this.#t.get(xn) === jn;
+  }
+  getTargetSession(xn: string) {
+    return this.#t.get(xn);
+  }
+  async resolvePageSession(xn: string, jn?: string): Promise<string> {
+    if (jn && this.hasTargetSession(xn, jn)) return jn;
+    let Vn = this.#t.get(xn);
+    if (Vn) return Vn;
+    let qn = this.#r.get(xn);
+    if (qn) return await qn;
+    let Jn = this.#o(xn).finally(() => {
+      this.#r.delete(xn);
+    });
+    return (this.#r.set(xn, Jn), await Jn);
+  }
+  async #o(xn: string) {
+    if (!(await this.getPageTarget(xn))) throw Error(`Tab ${xn} is no longer available.`);
+    let jn = await this.#e.send(`Target.attachToTarget`, { targetId: xn, flatten: !0 });
+    return (this.#i.add(jn.sessionId), this.#s(xn, jn.sessionId), jn.sessionId);
+  }
+  #s(xn: string, jn: string) {
+    (this.#t.set(xn, jn), this.#n.set(jn, xn));
+  }
 }
-type SessionManager = InstanceType<typeof SessionManager>;
-function createPageConsoleClass() {
-  return class PageConsole {
-    #e: OmOPage;
-    constructor(xn: OmOPage) {
-      this.#e = xn;
-    }
-    async logs(xn: ConsoleDrainOptions = {}) {
-      return await this.#e.evaluate((xn: ConsoleDrainOptions) => window.__omowrightConsole?.drain(xn) ?? [], xn);
-    }
-    async clear() {
-      await this.#e.evaluate(`(window).__omowrightConsole?.clear()`);
-    }
-  };
+class PageConsole {
+  #e: OmOPage;
+  constructor(xn: OmOPage) {
+    this.#e = xn;
+  }
+  async logs(xn: ConsoleDrainOptions = {}) {
+    return await this.#e.evaluate((xn: ConsoleDrainOptions) => window.__omowrightConsole?.drain(xn) ?? [], xn);
+  }
+  async clear() {
+    await this.#e.evaluate(`(window).__omowrightConsole?.clear()`);
+  }
 }
-type PageConsole = InstanceType<typeof PageConsole>;
 var DEFAULT_COMMAND_TIMEOUT_MS: number,
   DEFAULT_RECONNECT_DELAYS_MS: number[],
   jsonVersionSchema: z.ZodType<JsonVersion>,
   jsonTargetSchema: z.ZodType<JsonTarget>,
   cdpWireMessageSchema: z.ZodType<CdpWireMessage>,
-  BrowserCdpCommandError: ReturnType<typeof createBrowserCdpCommandErrorClass>,
-  CdpClient: ReturnType<typeof createCdpClientClass>,
   init_client$6 = __esmMin(() => {
     (init_emittery(),
       init_zod(),
@@ -968,20 +954,16 @@ var DEFAULT_COMMAND_TIMEOUT_MS: number,
         }).loose(),
         object({ method: string$2(), params: unknown$1().optional(), sessionId: string$2().optional() }).loose(),
         _null(),
-      ])),
-      (BrowserCdpCommandError = createBrowserCdpCommandErrorClass()),
-      (CdpClient = createCdpClientClass()));
+      ])));
   }),
-  SessionManager: ReturnType<typeof createSessionManagerClass>,
   init_session_manager = __esmMin(() => {
-    (init_client$6(), (SessionManager = createSessionManagerClass()));
+    init_client$6();
   }),
   init_cdp = __esmMin(() => {
     (init_client$6(), init_session_manager());
   }),
   MAX_BUFFER_SIZE: number,
   CONSOLE_INTERCEPTOR_SCRIPT: string,
-  PageConsole: ReturnType<typeof createPageConsoleClass>,
   init_console_capture = __esmMin(() => {
     ((MAX_BUFFER_SIZE = 1e3),
       (CONSOLE_INTERCEPTOR_SCRIPT = `(function(){
@@ -1021,8 +1003,7 @@ var DEFAULT_COMMAND_TIMEOUT_MS: number,
     },
     clear:function(){logs.length=0}
   };
-})();`),
-      (PageConsole = createPageConsoleClass()));
+})();`));
   });
 export interface FrameRecord {
   frameId: string;
@@ -1074,332 +1055,323 @@ function isContextDestroyedError(xn: unknown) {
   let jn = xn instanceof Error ? xn.message : String(xn);
   return jn.includes(`Cannot find context with specified id`) || jn.includes(`Execution context was destroyed`);
 }
-function createFrameManagerClass() {
-  return class FrameManager {
-    cdp: CoreCdpTransport;
-    targetId: string;
-    frames: FrameMap = new Map<string, FrameRecord>();
-    mainWorldContexts = new Map<string, string | undefined>();
-    #e = new Set<number>();
-    #t = new Set<string>();
-    #n = new Map<string | null, Promise<number | null>>();
-    #r: Map<string, string> | null = null;
-    #i: string | null = null;
-    #a: string;
-    #o: string | null = null;
-    #s: string | null = null;
-    #c: CdpUnsubscribe[] = [];
-    onSessionInitialized?: (sessionId: string) => void;
-    declare sessionSetup?: (sessionId: string) => unknown;
-    constructor(xn: CoreCdpTransport, jn: string, Vn: string) {
-      ((this.cdp = xn), (this.targetId = jn), (this.#a = Vn));
-    }
-    #l<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>) => void) {
-      return this.cdp.on(xn, (xn, Vn) => {
-        this.#v(Vn.sessionId) && jn(xn);
-      });
-    }
-    async initialize() {
-      this.#c.push(
-        this.cdp.on("Runtime.executionContextCreated", ({ context }, meta = {}) => {
-          if (this.#v(meta.sessionId) && context.auxData?.isDefault)
-            this.mainWorldContexts.set(`${meta.sessionId}:${context.id}`, context.auxData.frameId);
-        }),
-        this.cdp.on("Runtime.executionContextDestroyed", (event, meta = {}) =>
-          this.mainWorldContexts.delete(`${meta.sessionId}:${event.executionContextId}`),
-        ),
-        this.cdp.on("Runtime.executionContextsCleared", (_, meta = {}) => {
-          for (const key of this.mainWorldContexts.keys())
-            if (key.startsWith(`${meta.sessionId}:`)) this.mainWorldContexts.delete(key);
-        }),
-        this.cdp.on("Target.detachedFromTarget", ({ sessionId }) => {
-          for (const key of this.mainWorldContexts.keys())
-            if (key.startsWith(`${sessionId}:`)) this.mainWorldContexts.delete(key);
-        }),
-      );
-      this.#c.push(
-        this.#l(`Target.attachedToTarget`, (xn) => {
-          if (xn.targetInfo.type !== `iframe`) return;
-          let jn = xn.targetInfo.targetId,
-            Vn = this.frames.get(jn) ?? {
-              frameId: jn,
-              parentFrameId: xn.targetInfo.parentFrameId ?? null,
-              url: xn.targetInfo.url ?? ``,
-              name: xn.targetInfo.title ?? ``,
-              sessionId: xn.sessionId,
-            };
-          (this.frames.set(jn, Vn),
-            (Vn.sessionId = xn.sessionId),
-            this.#p(xn.sessionId)
-              .then(async () => {
-                this.onSessionInitialized?.(xn.sessionId);
-                let jn = await this.#m(xn.sessionId, Vn.parentFrameId ?? xn.targetInfo.parentFrameId ?? null);
-                await this.ensureInjected(jn);
-              })
-              .catch(() => {}));
-        }),
-      );
-      await this.#p(this.#a);
-      let { identifier: xn } = await this.#f(`Page.addScriptToEvaluateOnNewDocument`, {
-        source: loadPageBundle(),
-        worldName: ISOLATED_WORLD_NAME,
-        runImmediately: !0,
-      });
-      this.#o = xn;
-      let { identifier: jn } = await this.#f(`Page.addScriptToEvaluateOnNewDocument`, {
-        source: CONSOLE_INTERCEPTOR_SCRIPT,
-        runImmediately: !0,
-      });
-      ((this.#s = jn),
-        this.#c.push(
-          this.#l(`Page.frameAttached`, (xn) => {
-            let jn = this.frames.get(xn.frameId);
-            this.frames.set(xn.frameId, {
-              frameId: xn.frameId,
-              parentFrameId: xn.parentFrameId,
-              url: jn?.url ?? ``,
-              name: jn?.name ?? ``,
-              sessionId: jn?.sessionId ?? this.#a,
-              isolatedContextId: jn?.isolatedContextId,
-            });
-          }),
-        ),
-        this.#c.push(
-          this.#l(`Page.frameNavigated`, (xn) => {
-            let jn = xn.frame,
-              Vn = this.frames.get(jn.id);
-            for (let { frameId: qn } of this.collectDescendantFrames(jn.id).slice(1)) {
-              let Jn = definedOrThrow(this.frames.get(qn));
-              (this.#_(Jn),
-                this.#n.delete(qn),
-                this.frames.delete(qn),
-                Jn.sessionId !== this.#a && !this.hasSession(Jn.sessionId) && this.#t.delete(Jn.sessionId));
-            }
-            (Vn?.isolatedContextId && this.#e.delete(Vn.isolatedContextId),
-              this.#n.delete(jn.id),
-              this.frames.set(jn.id, {
-                frameId: jn.id,
-                parentFrameId: jn.parentId ?? null,
-                url: jn.url,
-                name: jn.name ?? ``,
-                sessionId: Vn?.sessionId ?? this.#a,
-                isolatedContextId: void 0,
-              }),
-              jn.parentId || (this.#i = jn.id),
-              this.ensureInjected(jn.id));
-          }),
-        ),
-        this.#c.push(
-          this.#l(`Page.frameDetached`, (xn) => {
-            let jn = this.frames.get(xn.frameId);
-            if (
-              (jn?.isolatedContextId && this.#e.delete(jn.isolatedContextId),
-              this.#n.delete(xn.frameId),
-              xn.reason === `swap`)
-            ) {
-              jn && delete jn.isolatedContextId;
-              return;
-            }
-            (jn?.sessionId && this.#t.delete(jn.sessionId),
-              this.frames.delete(xn.frameId),
-              this.#i === xn.frameId && (this.#i = null));
-          }),
-        ));
-      let { frameTree: Vn } = await this.#f(`Page.getFrameTree`);
-      (this.#d(Vn, null), await this.#u());
-    }
-    async #u() {
-      await Promise.all([...this.frames.keys()].map((xn) => this.ensureInjected(xn)));
-    }
-    get mainFrameId() {
-      return this.#i;
-    }
-    getFrame(xn: string | null) {
-      return this.frames.get(xn) ?? null;
-    }
-    hasSession(xn: string | undefined) {
-      if (this.#a === xn) return !0;
-      for (let jn of this.frames.values()) if (jn.sessionId === xn) return !0;
-      return !1;
-    }
-    async ensureInjected(xn: string | null): Promise<number | null> {
-      let jn = this.frames.get(xn);
-      if (!jn) return null;
-      if (jn.isolatedContextId && this.#e.has(jn.isolatedContextId)) return jn.isolatedContextId;
-      let Vn = this.#n.get(xn);
-      if (Vn) return await Vn;
-      let qn = this.#h(xn);
-      this.#n.set(xn, qn);
-      try {
-        return await qn;
-      } finally {
-        this.#n.get(xn) === qn && this.#n.delete(xn);
-      }
-    }
-    collectDescendantFrames(xn: string | null): FrameWalkEntry[] {
-      if (!this.frames.has(xn)) return [];
-      let jn = new Map<string, string[]>();
-      for (let xn of this.frames.values()) {
-        if (!xn.parentFrameId) continue;
-        let Vn = jn.get(xn.parentFrameId) ?? [];
-        (Vn.push(xn.frameId), jn.set(xn.parentFrameId, Vn));
-      }
-      let Vn: FrameWalkEntry[] = [],
-        qn: FrameWalkEntry[] = [
-          { frameId: presentOrThrow(xn), parentFrameId: this.frames.get(xn)?.parentFrameId ?? null, depth: 0 },
-        ],
-        Jn = new Set<string>();
-      for (; qn.length > 0;) {
-        let xn = definedOrThrow(qn.shift());
-        if (Jn.has(xn.frameId)) continue;
-        (Jn.add(xn.frameId), Vn.push(xn));
-        let Yn = jn.get(xn.frameId) ?? [];
-        for (let jn of Yn) qn.push({ frameId: jn, parentFrameId: xn.frameId, depth: xn.depth + 1 });
-      }
-      return Vn;
-    }
-    resolveFrameIdForSnapshotPrefix(xn: string) {
-      if (this.#r) {
-        let jn = this.#r.get(xn);
-        if (jn && this.frames.has(jn)) return jn;
-        if (xn) return null;
-      }
-      return !xn && this.#i && this.frames.has(this.#i) ? this.#i : null;
-    }
-    setSnapshotFramePrefixMap(xn: Map<string, string> | null) {
-      this.#r = xn;
-    }
-    invalidateContext(xn: string) {
-      let jn = this.frames.get(xn);
-      jn && this.#_(jn);
-    }
-    async dispose() {
-      for (let xn of this.#c) xn();
-      this.#c = [];
-      this.mainWorldContexts.clear();
-      for (let xn of [this.#o, this.#s])
-        xn &&
-          (await this.cdp
-            .send(`Page.removeScriptToEvaluateOnNewDocument`, { identifier: xn }, this.#a)
-            .catch(() => {}));
-      ((this.#o = null), (this.#s = null));
-    }
-    async reconnect(xn: string) {
-      (await this.dispose(),
-        this.frames.clear(),
-        this.#e.clear(),
-        this.#t.clear(),
-        this.#n.clear(),
-        (this.#r = null),
-        (this.#i = null),
-        (this.#a = xn),
-        await this.initialize());
-    }
-    #d(xn: CdpFrameTree, jn: string | null) {
-      let { frame: Vn } = xn,
-        qn = this.frames.get(Vn.id);
-      (this.frames.set(Vn.id, {
-        frameId: Vn.id,
-        parentFrameId: jn,
-        url: Vn.url,
-        name: Vn.name ?? ``,
-        sessionId: qn?.sessionId ?? this.#a,
-        isolatedContextId: qn?.isolatedContextId,
+class FrameManager {
+  cdp: CoreCdpTransport;
+  targetId: string;
+  frames: FrameMap = new Map<string, FrameRecord>();
+  mainWorldContexts = new Map<string, string | undefined>();
+  #e = new Set<number>();
+  #t = new Set<string>();
+  #n = new Map<string | null, Promise<number | null>>();
+  #r: Map<string, string> | null = null;
+  #i: string | null = null;
+  #a: string;
+  #o: string | null = null;
+  #s: string | null = null;
+  #c: CdpUnsubscribe[] = [];
+  onSessionInitialized?: (sessionId: string) => void;
+  declare sessionSetup?: (sessionId: string) => unknown;
+  constructor(xn: CoreCdpTransport, jn: string, Vn: string) {
+    ((this.cdp = xn), (this.targetId = jn), (this.#a = Vn));
+  }
+  #l<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>) => void) {
+    return this.cdp.on(xn, (xn, Vn) => {
+      this.#v(Vn.sessionId) && jn(xn);
+    });
+  }
+  async initialize() {
+    this.#c.push(
+      this.cdp.on("Runtime.executionContextCreated", ({ context }, meta = {}) => {
+        if (this.#v(meta.sessionId) && context.auxData?.isDefault)
+          this.mainWorldContexts.set(`${meta.sessionId}:${context.id}`, context.auxData.frameId);
       }),
-        jn || (this.#i = Vn.id));
-      for (let jn of xn.childFrames ?? []) this.#d(jn, Vn.id);
-    }
-    async #f<M extends string>(xn: M, jn?: object) {
-      return await this.cdp.send(xn, jn, this.#a);
-    }
-    async #p(xn: string) {
-      this.#t.has(xn) ||
-        (await this.cdp.send(`Page.enable`, void 0, xn),
-        await this.cdp.send(`DOM.enable`, void 0, xn),
-        await this.cdp.send(`Inspector.enable`, void 0, xn).catch(() => {}),
-        await this.cdp.send(`Page.setWebLifecycleState`, { state: `active` }, xn).catch(() => {}),
-        await this.cdp.send(`Emulation.setFocusEmulationEnabled`, { enabled: !0 }, xn).catch(() => {}),
-        await this.cdp.send(
-          `Target.setAutoAttach`,
-          { autoAttach: !0, waitForDebuggerOnStart: !!this.sessionSetup, flatten: !0 },
-          xn,
-        ),
-        await (async () => {
-          try {
-            await this.sessionSetup?.(xn);
-          } finally {
-            this.sessionSetup && (await this.cdp.send(`Runtime.runIfWaitingForDebugger`, void 0, xn));
+      this.cdp.on("Runtime.executionContextDestroyed", (event, meta = {}) =>
+        this.mainWorldContexts.delete(`${meta.sessionId}:${event.executionContextId}`),
+      ),
+      this.cdp.on("Runtime.executionContextsCleared", (_, meta = {}) => {
+        for (const key of this.mainWorldContexts.keys())
+          if (key.startsWith(`${meta.sessionId}:`)) this.mainWorldContexts.delete(key);
+      }),
+      this.cdp.on("Target.detachedFromTarget", ({ sessionId }) => {
+        for (const key of this.mainWorldContexts.keys())
+          if (key.startsWith(`${sessionId}:`)) this.mainWorldContexts.delete(key);
+      }),
+    );
+    this.#c.push(
+      this.#l(`Target.attachedToTarget`, (xn) => {
+        if (xn.targetInfo.type !== `iframe`) return;
+        let jn = xn.targetInfo.targetId,
+          Vn = this.frames.get(jn) ?? {
+            frameId: jn,
+            parentFrameId: xn.targetInfo.parentFrameId ?? null,
+            url: xn.targetInfo.url ?? ``,
+            name: xn.targetInfo.title ?? ``,
+            sessionId: xn.sessionId,
+          };
+        (this.frames.set(jn, Vn),
+          (Vn.sessionId = xn.sessionId),
+          this.#p(xn.sessionId)
+            .then(async () => {
+              this.onSessionInitialized?.(xn.sessionId);
+              let jn = await this.#m(xn.sessionId, Vn.parentFrameId ?? xn.targetInfo.parentFrameId ?? null);
+              await this.ensureInjected(jn);
+            })
+            .catch(() => {}));
+      }),
+    );
+    await this.#p(this.#a);
+    let { identifier: xn } = await this.#f(`Page.addScriptToEvaluateOnNewDocument`, {
+      source: loadPageBundle(),
+      worldName: ISOLATED_WORLD_NAME,
+      runImmediately: !0,
+    });
+    this.#o = xn;
+    let { identifier: jn } = await this.#f(`Page.addScriptToEvaluateOnNewDocument`, {
+      source: CONSOLE_INTERCEPTOR_SCRIPT,
+      runImmediately: !0,
+    });
+    ((this.#s = jn),
+      this.#c.push(
+        this.#l(`Page.frameAttached`, (xn) => {
+          let jn = this.frames.get(xn.frameId);
+          this.frames.set(xn.frameId, {
+            frameId: xn.frameId,
+            parentFrameId: xn.parentFrameId,
+            url: jn?.url ?? ``,
+            name: jn?.name ?? ``,
+            sessionId: jn?.sessionId ?? this.#a,
+            isolatedContextId: jn?.isolatedContextId,
+          });
+        }),
+      ),
+      this.#c.push(
+        this.#l(`Page.frameNavigated`, (xn) => {
+          let jn = xn.frame,
+            Vn = this.frames.get(jn.id);
+          for (let { frameId: qn } of this.collectDescendantFrames(jn.id).slice(1)) {
+            let Jn = definedOrThrow(this.frames.get(qn));
+            (this.#_(Jn),
+              this.#n.delete(qn),
+              this.frames.delete(qn),
+              Jn.sessionId !== this.#a && !this.hasSession(Jn.sessionId) && this.#t.delete(Jn.sessionId));
           }
-        })(),
-        this.#t.add(xn));
+          (Vn?.isolatedContextId && this.#e.delete(Vn.isolatedContextId),
+            this.#n.delete(jn.id),
+            this.frames.set(jn.id, {
+              frameId: jn.id,
+              parentFrameId: jn.parentId ?? null,
+              url: jn.url,
+              name: jn.name ?? ``,
+              sessionId: Vn?.sessionId ?? this.#a,
+              isolatedContextId: void 0,
+            }),
+            jn.parentId || (this.#i = jn.id),
+            this.ensureInjected(jn.id));
+        }),
+      ),
+      this.#c.push(
+        this.#l(`Page.frameDetached`, (xn) => {
+          let jn = this.frames.get(xn.frameId);
+          if (
+            (jn?.isolatedContextId && this.#e.delete(jn.isolatedContextId),
+            this.#n.delete(xn.frameId),
+            xn.reason === `swap`)
+          ) {
+            jn && delete jn.isolatedContextId;
+            return;
+          }
+          (jn?.sessionId && this.#t.delete(jn.sessionId),
+            this.frames.delete(xn.frameId),
+            this.#i === xn.frameId && (this.#i = null));
+        }),
+      ));
+    let { frameTree: Vn } = await this.#f(`Page.getFrameTree`);
+    (this.#d(Vn, null), await this.#u());
+  }
+  async #u() {
+    await Promise.all([...this.frames.keys()].map((xn) => this.ensureInjected(xn)));
+  }
+  get mainFrameId() {
+    return this.#i;
+  }
+  getFrame(xn: string | null) {
+    return this.frames.get(xn) ?? null;
+  }
+  hasSession(xn: string | undefined) {
+    if (this.#a === xn) return !0;
+    for (let jn of this.frames.values()) if (jn.sessionId === xn) return !0;
+    return !1;
+  }
+  async ensureInjected(xn: string | null): Promise<number | null> {
+    let jn = this.frames.get(xn);
+    if (!jn) return null;
+    if (jn.isolatedContextId && this.#e.has(jn.isolatedContextId)) return jn.isolatedContextId;
+    let Vn = this.#n.get(xn);
+    if (Vn) return await Vn;
+    let qn = this.#h(xn);
+    this.#n.set(xn, qn);
+    try {
+      return await qn;
+    } finally {
+      this.#n.get(xn) === qn && this.#n.delete(xn);
     }
-    async #m(xn: string, jn: string | null) {
-      let { frameTree: Vn } = await this.cdp.send(`Page.getFrameTree`, void 0, xn),
-        qn = Vn.frame.parentId ?? jn ?? null;
-      return (this.#d(Vn, qn), Vn.frame.id);
+  }
+  collectDescendantFrames(xn: string | null): FrameWalkEntry[] {
+    if (!this.frames.has(xn)) return [];
+    let jn = new Map<string, string[]>();
+    for (let xn of this.frames.values()) {
+      if (!xn.parentFrameId) continue;
+      let Vn = jn.get(xn.parentFrameId) ?? [];
+      (Vn.push(xn.frameId), jn.set(xn.parentFrameId, Vn));
     }
-    async #h(xn: string | null) {
-      let jn = this.frames.get(xn);
-      if (!jn) return null;
-      if (jn.isolatedContextId) {
-        if (await this.#g(jn)) return (this.#e.add(jn.isolatedContextId), jn.isolatedContextId);
-        this.#_(jn);
-      }
-      try {
-        let { executionContextId: Vn } = await this.cdp.send(
-          `Page.createIsolatedWorld`,
-          { frameId: xn, worldName: ISOLATED_WORLD_NAME },
-          jn.sessionId || this.#a,
-        );
-        jn.isolatedContextId = Vn;
-      } catch {
-        return null;
-      }
-      try {
-        await this.cdp.send(
-          `Runtime.evaluate`,
-          { expression: loadPageBundle(), contextId: jn.isolatedContextId },
-          jn.sessionId || this.#a,
-        );
-      } catch (xn) {
-        if (isContextDestroyedError(xn)) return (this.#_(jn), null);
-      }
-      return (await this.#g(jn)) ? (this.#e.add(jn.isolatedContextId), jn.isolatedContextId) : (this.#_(jn), null);
+    let Vn: FrameWalkEntry[] = [],
+      qn: FrameWalkEntry[] = [
+        { frameId: presentOrThrow(xn), parentFrameId: this.frames.get(xn)?.parentFrameId ?? null, depth: 0 },
+      ],
+      Jn = new Set<string>();
+    for (; qn.length > 0;) {
+      let xn = definedOrThrow(qn.shift());
+      if (Jn.has(xn.frameId)) continue;
+      (Jn.add(xn.frameId), Vn.push(xn));
+      let Yn = jn.get(xn.frameId) ?? [];
+      for (let jn of Yn) qn.push({ frameId: jn, parentFrameId: xn.frameId, depth: xn.depth + 1 });
     }
-    async #g(xn: FrameRecord) {
-      if (!xn.isolatedContextId) return !1;
-      let { result: jn } = await this.cdp
-        .send(
-          `Runtime.callFunctionOn`,
-          {
-            functionDeclaration: `function() { return typeof globalThis.__omowright; }`,
-            executionContextId: xn.isolatedContextId,
-            returnByValue: !0,
-          },
-          xn.sessionId || this.#a,
-        )
-        .catch(() => ({ result: { value: `error` } }));
-      return jn.value === `object`;
+    return Vn;
+  }
+  resolveFrameIdForSnapshotPrefix(xn: string) {
+    if (this.#r) {
+      let jn = this.#r.get(xn);
+      if (jn && this.frames.has(jn)) return jn;
+      if (xn) return null;
     }
-    #_(xn: FrameRecord) {
-      xn.isolatedContextId && (this.#e.delete(xn.isolatedContextId), delete xn.isolatedContextId);
+    return !xn && this.#i && this.frames.has(this.#i) ? this.#i : null;
+  }
+  setSnapshotFramePrefixMap(xn: Map<string, string> | null) {
+    this.#r = xn;
+  }
+  invalidateContext(xn: string) {
+    let jn = this.frames.get(xn);
+    jn && this.#_(jn);
+  }
+  async dispose() {
+    for (let xn of this.#c) xn();
+    this.#c = [];
+    this.mainWorldContexts.clear();
+    for (let xn of [this.#o, this.#s])
+      xn &&
+        (await this.cdp.send(`Page.removeScriptToEvaluateOnNewDocument`, { identifier: xn }, this.#a).catch(() => {}));
+    ((this.#o = null), (this.#s = null));
+  }
+  async reconnect(xn: string) {
+    (await this.dispose(),
+      this.frames.clear(),
+      this.#e.clear(),
+      this.#t.clear(),
+      this.#n.clear(),
+      (this.#r = null),
+      (this.#i = null),
+      (this.#a = xn),
+      await this.initialize());
+  }
+  #d(xn: CdpFrameTree, jn: string | null) {
+    let { frame: Vn } = xn,
+      qn = this.frames.get(Vn.id);
+    (this.frames.set(Vn.id, {
+      frameId: Vn.id,
+      parentFrameId: jn,
+      url: Vn.url,
+      name: Vn.name ?? ``,
+      sessionId: qn?.sessionId ?? this.#a,
+      isolatedContextId: qn?.isolatedContextId,
+    }),
+      jn || (this.#i = Vn.id));
+    for (let jn of xn.childFrames ?? []) this.#d(jn, Vn.id);
+  }
+  async #f<M extends string>(xn: M, jn?: object) {
+    return await this.cdp.send(xn, jn, this.#a);
+  }
+  async #p(xn: string) {
+    this.#t.has(xn) ||
+      (await this.cdp.send(`Page.enable`, void 0, xn),
+      await this.cdp.send(`DOM.enable`, void 0, xn),
+      await this.cdp.send(`Inspector.enable`, void 0, xn).catch(() => {}),
+      await this.cdp.send(`Page.setWebLifecycleState`, { state: `active` }, xn).catch(() => {}),
+      await this.cdp.send(`Emulation.setFocusEmulationEnabled`, { enabled: !0 }, xn).catch(() => {}),
+      await this.cdp.send(
+        `Target.setAutoAttach`,
+        { autoAttach: !0, waitForDebuggerOnStart: !!this.sessionSetup, flatten: !0 },
+        xn,
+      ),
+      await (async () => {
+        try {
+          await this.sessionSetup?.(xn);
+        } finally {
+          this.sessionSetup && (await this.cdp.send(`Runtime.runIfWaitingForDebugger`, void 0, xn));
+        }
+      })(),
+      this.#t.add(xn));
+  }
+  async #m(xn: string, jn: string | null) {
+    let { frameTree: Vn } = await this.cdp.send(`Page.getFrameTree`, void 0, xn),
+      qn = Vn.frame.parentId ?? jn ?? null;
+    return (this.#d(Vn, qn), Vn.frame.id);
+  }
+  async #h(xn: string | null) {
+    let jn = this.frames.get(xn);
+    if (!jn) return null;
+    if (jn.isolatedContextId) {
+      if (await this.#g(jn)) return (this.#e.add(jn.isolatedContextId), jn.isolatedContextId);
+      this.#_(jn);
     }
-    #v(xn: string | undefined) {
-      if (!xn) return !1;
-      if (xn === this.#a) return !0;
-      for (let jn of this.frames.values()) if (jn.sessionId === xn) return !0;
-      return !1;
+    try {
+      let { executionContextId: Vn } = await this.cdp.send(
+        `Page.createIsolatedWorld`,
+        { frameId: xn, worldName: ISOLATED_WORLD_NAME },
+        jn.sessionId || this.#a,
+      );
+      jn.isolatedContextId = Vn;
+    } catch {
+      return null;
     }
-  };
+    try {
+      await this.cdp.send(
+        `Runtime.evaluate`,
+        { expression: loadPageBundle(), contextId: jn.isolatedContextId },
+        jn.sessionId || this.#a,
+      );
+    } catch (xn) {
+      if (isContextDestroyedError(xn)) return (this.#_(jn), null);
+    }
+    return (await this.#g(jn)) ? (this.#e.add(jn.isolatedContextId), jn.isolatedContextId) : (this.#_(jn), null);
+  }
+  async #g(xn: FrameRecord) {
+    if (!xn.isolatedContextId) return !1;
+    let { result: jn } = await this.cdp
+      .send(
+        `Runtime.callFunctionOn`,
+        {
+          functionDeclaration: `function() { return typeof globalThis.__omowright; }`,
+          executionContextId: xn.isolatedContextId,
+          returnByValue: !0,
+        },
+        xn.sessionId || this.#a,
+      )
+      .catch(() => ({ result: { value: `error` } }));
+    return jn.value === `object`;
+  }
+  #_(xn: FrameRecord) {
+    xn.isolatedContextId && (this.#e.delete(xn.isolatedContextId), delete xn.isolatedContextId);
+  }
+  #v(xn: string | undefined) {
+    if (!xn) return !1;
+    if (xn === this.#a) return !0;
+    for (let jn of this.frames.values()) if (jn.sessionId === xn) return !0;
+    return !1;
+  }
 }
-type FrameManager = InstanceType<typeof FrameManager>;
 var ISOLATED_WORLD_NAME: string,
-  FrameManager: ReturnType<typeof createFrameManagerClass>,
   init_frame_manager = __esmMin(() => {
-    (init_client$6(),
-      init_console_capture(),
-      (ISOLATED_WORLD_NAME = `__omowright_utility`),
-      (FrameManager = createFrameManagerClass()));
+    (init_client$6(), init_console_capture(), (ISOLATED_WORLD_NAME = `__omowright_utility`));
   });
 var init_notification_grants = __esmMin(() => {
   (init_drizzle_orm(), init_schema(), init_state_db());
@@ -1478,95 +1450,85 @@ var init_utils$4 = __esmMin(() => {
 async function ensureDirForFile$1(xn: string) {
   await promises.mkdir(path.dirname(xn), { recursive: !0 });
 }
-function createOmODownloadClass() {
-  return class OmODownload {
-    #e: OmOPage;
-    #t: string;
-    #n: number;
-    #r: string;
-    #i: string;
-    #a: Promise<string> | null = null;
-    #o = !1;
-    constructor(xn: OmOPage, jn: DownloadInit) {
-      ((this.#e = xn),
-        (this.#t = jn.guid),
-        (this.#n = jn.startedAfterMs),
-        (this.#r = jn.suggestedFilename),
-        (this.#i = jn.url),
-        (this.#a = jn.sourcePath ? Promise.resolve(jn.sourcePath) : null));
+class OmODownload {
+  #e: OmOPage;
+  #t: string;
+  #n: number;
+  #r: string;
+  #i: string;
+  #a: Promise<string> | null = null;
+  #o = !1;
+  constructor(xn: OmOPage, jn: DownloadInit) {
+    ((this.#e = xn),
+      (this.#t = jn.guid),
+      (this.#n = jn.startedAfterMs),
+      (this.#r = jn.suggestedFilename),
+      (this.#i = jn.url),
+      (this.#a = jn.sourcePath ? Promise.resolve(jn.sourcePath) : null));
+  }
+  page() {
+    return this.#e;
+  }
+  suggestedFilename() {
+    return this.#r;
+  }
+  url() {
+    return this.#i;
+  }
+  async path() {
+    return (this.#c(), await this.#s());
+  }
+  async saveAs(xn: string) {
+    this.#c();
+    let jn = await this.#s(),
+      Vn = path.isAbsolute(xn) ? xn : path.join(SESSION_ARTIFACTS_DIR, xn),
+      qn = await this.#e.browser.ensurePath(Vn, `write`, `download.saveAs`);
+    path.resolve(jn) !== path.resolve(qn) && (await ensureDirForFile$1(qn), await promises.copyFile(jn, qn));
+  }
+  async createReadStream() {
+    return (this.#c(), createReadStream(await this.#s()));
+  }
+  async failure() {
+    try {
+      return (await this.#s(), null);
+    } catch (xn) {
+      return xn instanceof Error ? xn.message : String(xn);
     }
-    page() {
-      return this.#e;
-    }
-    suggestedFilename() {
-      return this.#r;
-    }
-    url() {
-      return this.#i;
-    }
-    async path() {
-      return (this.#c(), await this.#s());
-    }
-    async saveAs(xn: string) {
-      this.#c();
-      let jn = await this.#s(),
-        Vn = path.isAbsolute(xn) ? xn : path.join(SESSION_ARTIFACTS_DIR, xn),
-        qn = await this.#e.browser.ensurePath(Vn, `write`, `download.saveAs`);
-      path.resolve(jn) !== path.resolve(qn) && (await ensureDirForFile$1(qn), await promises.copyFile(jn, qn));
-    }
-    async createReadStream() {
-      return (this.#c(), createReadStream(await this.#s()));
-    }
-    async failure() {
-      try {
-        return (await this.#s(), null);
-      } catch (xn) {
-        return xn instanceof Error ? xn.message : String(xn);
-      }
-    }
-    async cancel() {}
-    async delete() {
-      (this.#c(), (this.#o = !0));
-    }
-    async #s() {
-      return (
-        (this.#a ||= this.#e.cdp
-          .send(
-            `OmO.waitForDownload`,
-            { startedAfterMs: this.#n, expectedFilename: this.#r, referrerUrl: this.#e.url() },
-            void 0,
-            { extensionBridge: this.#e.browser.extensionBridgeRoute },
-          )
-          .then((xn) => xn.absolutePath)),
-        this.#e.browser.registerReadableDownloadPath(await this.#a)
-      );
-    }
-    #c() {
-      if (this.#o) throw Error(`Download has been deleted.`);
-    }
-    get guid() {
-      return this.#t;
-    }
-  };
+  }
+  async cancel() {}
+  async delete() {
+    (this.#c(), (this.#o = !0));
+  }
+  async #s() {
+    return (
+      (this.#a ||= this.#e.cdp
+        .send(
+          `OmO.waitForDownload`,
+          { startedAfterMs: this.#n, expectedFilename: this.#r, referrerUrl: this.#e.url() },
+          void 0,
+          { extensionBridge: this.#e.browser.extensionBridgeRoute },
+        )
+        .then((xn) => xn.absolutePath)),
+      this.#e.browser.registerReadableDownloadPath(await this.#a)
+    );
+  }
+  #c() {
+    if (this.#o) throw Error(`Download has been deleted.`);
+  }
+  get guid() {
+    return this.#t;
+  }
 }
-type OmODownload = InstanceType<typeof OmODownload>;
-function createRefStaleErrorClass() {
-  return class RefStaleError extends Error {
-    constructor(xn: string) {
-      super(`Ref "${xn}" is stale — the element was removed or the page changed. Take a new snapshot and retry.`);
-      this.name = `RefStaleError`;
-    }
-  };
+class RefStaleError extends Error {
+  constructor(xn: string) {
+    super(`Ref "${xn}" is stale — the element was removed or the page changed. Take a new snapshot and retry.`);
+    this.name = `RefStaleError`;
+  }
 }
-type RefStaleError = InstanceType<typeof RefStaleError>;
-var OmODownload: ReturnType<typeof createOmODownloadClass>,
-  init_download = __esmMin(() => {
-    (init_directory(), (OmODownload = createOmODownloadClass()));
+var init_download = __esmMin(() => {
+    init_directory();
   }),
-  RefStaleError: ReturnType<typeof createRefStaleErrorClass>,
-  init_types$4 = __esmMin(() => {
-    RefStaleError = createRefStaleErrorClass();
-  });
+  init_types$4 = __esmMin(() => {});
 export interface KeyDescriptor {
   key: string;
   code: string;
@@ -1657,174 +1619,166 @@ function splitKeyCombo(xn: string) {
 async function shouldUseDomInputFallback(xn: { evaluate<R>(pageFunction: () => R | PromiseLike<R>): Promise<R> }) {
   return await xn.evaluate(() => document.visibilityState !== `visible` || !document.hasFocus());
 }
-function createModifierStateClass() {
-  return class ModifierState {
-    #e = new Set<string>();
-    #t = new Set<string>();
-    down(xn: string) {
-      MODIFIER_KEYS.has(xn) && this.#e.add(xn);
-    }
-    up(xn: string) {
-      this.#e.delete(xn);
-    }
-    has(xn: string) {
-      return this.#e.has(xn);
-    }
-    modifiers() {
-      return [...this.#e];
-    }
-    mouseDown(xn: string) {
-      this.#t.add(xn);
-    }
-    mouseUp(xn: string) {
-      this.#t.delete(xn);
-    }
-    toModifiersMask() {
-      let xn = 0;
-      return (
-        this.#e.has(`Alt`) && (xn |= 1),
-        this.#e.has(`Control`) && (xn |= 2),
-        this.#e.has(`Meta`) && (xn |= 4),
-        this.#e.has(`Shift`) && (xn |= 8),
-        xn
-      );
-    }
-    toButtonsMask() {
-      let xn = 0;
-      for (let jn of this.#t) xn |= BUTTON_MASKS.get(jn) ?? 0;
-      return xn;
-    }
-  };
+class ModifierState {
+  #e = new Set<string>();
+  #t = new Set<string>();
+  down(xn: string) {
+    MODIFIER_KEYS.has(xn) && this.#e.add(xn);
+  }
+  up(xn: string) {
+    this.#e.delete(xn);
+  }
+  has(xn: string) {
+    return this.#e.has(xn);
+  }
+  modifiers() {
+    return [...this.#e];
+  }
+  mouseDown(xn: string) {
+    this.#t.add(xn);
+  }
+  mouseUp(xn: string) {
+    this.#t.delete(xn);
+  }
+  toModifiersMask() {
+    let xn = 0;
+    return (
+      this.#e.has(`Alt`) && (xn |= 1),
+      this.#e.has(`Control`) && (xn |= 2),
+      this.#e.has(`Meta`) && (xn |= 4),
+      this.#e.has(`Shift`) && (xn |= 8),
+      xn
+    );
+  }
+  toButtonsMask() {
+    let xn = 0;
+    for (let jn of this.#t) xn |= BUTTON_MASKS.get(jn) ?? 0;
+    return xn;
+  }
 }
-type ModifierState = InstanceType<typeof ModifierState>;
-function createOmOKeyboardClass() {
-  return class OmOKeyboard {
-    context: InputTarget;
-    modifierState: ModifierState;
-    #e = new Set<string>();
-    constructor(xn: InputTarget, jn: ModifierState) {
-      ((this.context = xn), (this.modifierState = jn));
+class OmOKeyboard {
+  context: InputTarget;
+  modifierState: ModifierState;
+  #e = new Set<string>();
+  constructor(xn: InputTarget, jn: ModifierState) {
+    ((this.context = xn), (this.modifierState = jn));
+  }
+  async down(xn: string) {
+    await this.#n(xn);
+  }
+  async up(xn: string) {
+    await this.#r(xn);
+  }
+  async insertText(xn: string) {
+    await this.#t(xn);
+  }
+  async press(xn: string, jn: { delay?: number } = {}, Vn?: string) {
+    let qn = splitKeyCombo(xn);
+    if (qn.length === 0) throw Error(`Key combo is empty`);
+    let Jn = qn.slice(0, -1),
+      Yn = qn[qn.length - 1],
+      Zn: string[] = [],
+      Qn: unknown;
+    try {
+      for (let xn of Jn) (await this.#n(xn, Vn), Zn.push(xn));
+      (await this.#n(definedOrThrow(Yn), Vn),
+        (jn.delay ?? 0) > 0 && (await sleep$12(jn.delay)),
+        await this.#r(definedOrThrow(Yn), Vn));
+    } catch (xn) {
+      Qn = xn;
     }
-    async down(xn: string) {
-      await this.#n(xn);
-    }
-    async up(xn: string) {
-      await this.#r(xn);
-    }
-    async insertText(xn: string) {
-      await this.#t(xn);
-    }
-    async press(xn: string, jn: { delay?: number } = {}, Vn?: string) {
-      let qn = splitKeyCombo(xn);
-      if (qn.length === 0) throw Error(`Key combo is empty`);
-      let Jn = qn.slice(0, -1),
-        Yn = qn[qn.length - 1],
-        Zn: string[] = [],
-        Qn: unknown;
+    let ei: unknown;
+    for (let xn = Zn.length - 1; xn >= 0; --xn)
       try {
-        for (let xn of Jn) (await this.#n(xn, Vn), Zn.push(xn));
-        (await this.#n(definedOrThrow(Yn), Vn),
-          (jn.delay ?? 0) > 0 && (await sleep$12(jn.delay)),
-          await this.#r(definedOrThrow(Yn), Vn));
+        await this.#r(definedOrThrow(Zn[xn]), Vn);
       } catch (xn) {
-        Qn = xn;
+        ei ??= xn;
       }
-      let ei: unknown;
-      for (let xn = Zn.length - 1; xn >= 0; --xn)
-        try {
-          await this.#r(definedOrThrow(Zn[xn]), Vn);
-        } catch (xn) {
-          ei ??= xn;
-        }
-      if (Qn) throw Qn;
-      if (ei) throw ei;
-    }
-    async type(xn: string, jn?: { delay?: number | undefined }, Vn?: string) {
-      let qn = jn?.delay ?? 0;
-      for (let jn of xn) {
-        if (
-          jn ===
-            `
+    if (Qn) throw Qn;
+    if (ei) throw ei;
+  }
+  async type(xn: string, jn?: { delay?: number | undefined }, Vn?: string) {
+    let qn = jn?.delay ?? 0;
+    for (let jn of xn) {
+      if (
+        jn ===
+          `
 ` ||
-          jn === `\r` ||
-          !lookupKeyDescriptor(jn)
-        ) {
-          (qn > 0 && (await sleep$12(qn)), await this.#t(jn, Vn));
-          continue;
-        }
-        await this.#a(jn, qn, Vn);
+        jn === `\r` ||
+        !lookupKeyDescriptor(jn)
+      ) {
+        (qn > 0 && (await sleep$12(qn)), await this.#t(jn, Vn));
+        continue;
       }
+      await this.#a(jn, qn, Vn);
     }
-    async #t(xn: string, jn?: string) {
-      await this.context._sendToTarget(`Input.insertText`, { text: xn }, this.#i(jn));
+  }
+  async #t(xn: string, jn?: string) {
+    await this.context._sendToTarget(`Input.insertText`, { text: xn }, this.#i(jn));
+  }
+  async #n(xn: string, jn?: string) {
+    let Vn = resolveKeyDescriptor(xn, { modifiers: this.modifierState.modifiers() }),
+      qn = this.#e.has(Vn.code),
+      Jn = this.modifierState.has(Vn.key);
+    (this.#e.add(Vn.code), this.modifierState.down(Vn.key));
+    let Yn = keyCommands(Vn.code, this.modifierState.modifiers());
+    try {
+      await this.context._sendToTarget(
+        `Input.dispatchKeyEvent`,
+        {
+          type: Vn.text ? `keyDown` : `rawKeyDown`,
+          key: Vn.key,
+          code: Vn.code,
+          commands: Yn,
+          text: Vn.text,
+          unmodifiedText: Vn.text,
+          windowsVirtualKeyCode: Vn.keyCodeWithoutLocation,
+          autoRepeat: qn,
+          location: Vn.location,
+          isKeypad: Vn.location === 3,
+          modifiers: this.modifierState.toModifiersMask(),
+        },
+        this.#i(jn),
+      );
+    } catch (xn) {
+      throw (qn || this.#e.delete(Vn.code), Jn || this.modifierState.up(Vn.key), xn);
     }
-    async #n(xn: string, jn?: string) {
-      let Vn = resolveKeyDescriptor(xn, { modifiers: this.modifierState.modifiers() }),
-        qn = this.#e.has(Vn.code),
-        Jn = this.modifierState.has(Vn.key);
-      (this.#e.add(Vn.code), this.modifierState.down(Vn.key));
-      let Yn = keyCommands(Vn.code, this.modifierState.modifiers());
-      try {
-        await this.context._sendToTarget(
-          `Input.dispatchKeyEvent`,
-          {
-            type: Vn.text ? `keyDown` : `rawKeyDown`,
-            key: Vn.key,
-            code: Vn.code,
-            commands: Yn,
-            text: Vn.text,
-            unmodifiedText: Vn.text,
-            windowsVirtualKeyCode: Vn.keyCodeWithoutLocation,
-            autoRepeat: qn,
-            location: Vn.location,
-            isKeypad: Vn.location === 3,
-            modifiers: this.modifierState.toModifiersMask(),
-          },
-          this.#i(jn),
-        );
-      } catch (xn) {
-        throw (qn || this.#e.delete(Vn.code), Jn || this.modifierState.up(Vn.key), xn);
-      }
-      return Vn;
+    return Vn;
+  }
+  async #r(xn: string, jn?: string) {
+    let Vn = resolveKeyDescriptor(xn, { modifiers: this.modifierState.modifiers() }),
+      qn = this.#e.has(Vn.code),
+      Jn = this.modifierState.has(Vn.key);
+    (this.#e.delete(Vn.code), this.modifierState.up(Vn.key));
+    try {
+      await this.context._sendToTarget(
+        `Input.dispatchKeyEvent`,
+        {
+          type: `keyUp`,
+          key: Vn.key,
+          code: Vn.code,
+          windowsVirtualKeyCode: Vn.keyCodeWithoutLocation,
+          location: Vn.location,
+          modifiers: this.modifierState.toModifiersMask(),
+        },
+        this.#i(jn),
+      );
+    } catch (xn) {
+      throw (qn && this.#e.add(Vn.code), Jn && this.modifierState.down(Vn.key), xn);
     }
-    async #r(xn: string, jn?: string) {
-      let Vn = resolveKeyDescriptor(xn, { modifiers: this.modifierState.modifiers() }),
-        qn = this.#e.has(Vn.code),
-        Jn = this.modifierState.has(Vn.key);
-      (this.#e.delete(Vn.code), this.modifierState.up(Vn.key));
-      try {
-        await this.context._sendToTarget(
-          `Input.dispatchKeyEvent`,
-          {
-            type: `keyUp`,
-            key: Vn.key,
-            code: Vn.code,
-            windowsVirtualKeyCode: Vn.keyCodeWithoutLocation,
-            location: Vn.location,
-            modifiers: this.modifierState.toModifiersMask(),
-          },
-          this.#i(jn),
-        );
-      } catch (xn) {
-        throw (qn && this.#e.add(Vn.code), Jn && this.modifierState.down(Vn.key), xn);
-      }
-    }
-    #i(xn: string | undefined) {
-      return xn === void 0 ? void 0 : { preferredSessionId: xn };
-    }
-    async #a(xn: string, jn: number, Vn?: string) {
-      (await this.#n(xn, Vn), jn > 0 && (await sleep$12(jn)), await this.#r(xn, Vn));
-    }
-  };
+  }
+  #i(xn: string | undefined) {
+    return xn === void 0 ? void 0 : { preferredSessionId: xn };
+  }
+  async #a(xn: string, jn: number, Vn?: string) {
+    (await this.#n(xn, Vn), jn > 0 && (await sleep$12(jn)), await this.#r(xn, Vn));
+  }
 }
-type OmOKeyboard = InstanceType<typeof OmOKeyboard>;
 var KEYBOARD_LAYOUT: Record<string, KeyDescriptor>,
   MODIFIER_KEYS: Set<string>,
   BUTTON_MASKS: Map<string, number>,
   MAC_EDITING_COMMANDS: Map<string, string | string[]>,
   shiftedDigits: string[],
-  ModifierState: ReturnType<typeof createModifierStateClass>,
-  OmOKeyboard: ReturnType<typeof createOmOKeyboardClass>,
   init_keyboard = __esmMin(() => {
     (init_utils$13(),
       (KEYBOARD_LAYOUT = {}),
@@ -1953,7 +1907,6 @@ var KEYBOARD_LAYOUT: Record<string, KeyDescriptor>,
       [`NumpadEnter`, 13, 13, `\r`],
     ] satisfies Array<[string, number, number, string]>)
       addCodeOnlyKey({ key: qn || xn, code: xn, keyCode: jn, keyCodeWithoutLocation: Vn, text: qn, location: 3 });
-    ((ModifierState = createModifierStateClass()), (OmOKeyboard = createOmOKeyboardClass()));
   });
 function isTransientEvaluationError(xn: unknown) {
   if (!(xn instanceof Error)) return !1;
@@ -2375,78 +2328,72 @@ async function performActionAndWait<T>(xn: OmOPage, jn: () => T | Promise<T>, Vn
     (ni(), Zn.dispose());
   }
 }
-function createNavigationReadinessTimeoutErrorClass() {
-  return class NavigationReadinessTimeoutError extends Error {
-    mode: NavigationReadinessMode;
-    timeoutMs: number;
-    constructor(xn: NavigationReadinessMode, jn: number) {
-      super(`Timed out waiting for ${xn} page after ${jn}ms`);
-      this.name = `NavigationReadinessTimeoutError`;
-      this.mode = xn;
-      this.timeoutMs = jn;
-    }
-  };
+class NavigationReadinessTimeoutError extends Error {
+  mode: NavigationReadinessMode;
+  timeoutMs: number;
+  constructor(xn: NavigationReadinessMode, jn: number) {
+    super(`Timed out waiting for ${xn} page after ${jn}ms`);
+    this.name = `NavigationReadinessTimeoutError`;
+    this.mode = xn;
+    this.timeoutMs = jn;
+  }
 }
-type NavigationReadinessTimeoutError = InstanceType<typeof NavigationReadinessTimeoutError>;
-function createNetworkTrackerClass() {
-  return class NetworkTracker {
-    #e = new Map<string, TrackedRequest>();
-    #t: Array<{ (): void; ready?: Promise<unknown> | undefined }> = [];
-    #n: Set<string>;
-    declare ready: Promise<unknown[]>;
-    constructor(xn: CoreCdpTransport, jn: Iterable<string>) {
-      for (let sessionId of jn) this.#t.push(acquireNetwork(xn, sessionId));
-      this.ready = Promise.all(this.#t.map((off) => off.ready));
-      ((this.#n = new Set(jn)),
-        this.#t.push(
-          xn.on(`Network.requestWillBeSent`, (xn, jn) => {
-            if (!jn.sessionId || !this.#n.has(jn.sessionId)) return;
-            let Vn = ``;
-            try {
-              Vn = new URL(xn.request.url).hostname.toLowerCase();
-            } catch {
-              return;
-            }
-            this.#e.set(xn.requestId, {
-              hostname: Vn,
-              resourceType: xn.type ?? `Other`,
-              finished: !1,
-              startedAt: Date.now(),
-            });
-          }),
-        ));
-      let Vn = (xn: string) => {
-        let jn = this.#e.get(xn);
-        jn && (jn.finished = !0);
-      };
-      (this.#t.push(
-        xn.on(`Network.loadingFinished`, (xn, jn) => {
+class NetworkTracker {
+  #e = new Map<string, TrackedRequest>();
+  #t: Array<{ (): void; ready?: Promise<unknown> | undefined }> = [];
+  #n: Set<string>;
+  declare ready: Promise<unknown[]>;
+  constructor(xn: CoreCdpTransport, jn: Iterable<string>) {
+    for (let sessionId of jn) this.#t.push(acquireNetwork(xn, sessionId));
+    this.ready = Promise.all(this.#t.map((off) => off.ready));
+    ((this.#n = new Set(jn)),
+      this.#t.push(
+        xn.on(`Network.requestWillBeSent`, (xn, jn) => {
+          if (!jn.sessionId || !this.#n.has(jn.sessionId)) return;
+          let Vn = ``;
+          try {
+            Vn = new URL(xn.request.url).hostname.toLowerCase();
+          } catch {
+            return;
+          }
+          this.#e.set(xn.requestId, {
+            hostname: Vn,
+            resourceType: xn.type ?? `Other`,
+            finished: !1,
+            startedAt: Date.now(),
+          });
+        }),
+      ));
+    let Vn = (xn: string) => {
+      let jn = this.#e.get(xn);
+      jn && (jn.finished = !0);
+    };
+    (this.#t.push(
+      xn.on(`Network.loadingFinished`, (xn, jn) => {
+        jn.sessionId && this.#n.has(jn.sessionId) && Vn(xn.requestId);
+      }),
+    ),
+      this.#t.push(
+        xn.on(`Network.loadingFailed`, (xn, jn) => {
           jn.sessionId && this.#n.has(jn.sessionId) && Vn(xn.requestId);
         }),
-      ),
-        this.#t.push(
-          xn.on(`Network.loadingFailed`, (xn, jn) => {
-            jn.sessionId && this.#n.has(jn.sessionId) && Vn(xn.requestId);
-          }),
-        ));
-    }
-    captureTrackedRequests(xn: string) {
-      let jn = new Set<string>(),
-        Vn = getNaiveRegistrableDomain(xn);
-      for (let [xn, qn] of this.#e)
-        qn.finished || (isSameSite(qn.hostname, Vn) && (REQUEST_SKIP_TYPES.has(qn.resourceType) || jn.add(xn)));
-      return jn;
-    }
-    isFinished(xn: string) {
-      return this.#e.get(xn)?.finished ?? !0;
-    }
-    dispose() {
-      for (let xn of this.#t) xn();
-      this.#t.length = 0;
-    }
-  };
+      ));
+  }
+  captureTrackedRequests(xn: string) {
+    let jn = new Set<string>(),
+      Vn = getNaiveRegistrableDomain(xn);
+    for (let [xn, qn] of this.#e)
+      qn.finished || (isSameSite(qn.hostname, Vn) && (REQUEST_SKIP_TYPES.has(qn.resourceType) || jn.add(xn)));
+    return jn;
+  }
+  isFinished(xn: string) {
+    return this.#e.get(xn)?.finished ?? !0;
+  }
+  dispose() {
+    for (let xn of this.#t) xn();
+    this.#t.length = 0;
+  }
 }
-type NetworkTracker = InstanceType<typeof NetworkTracker>;
 var DOM_READY_TIMEOUT_MS: number,
   PROBE_INTERVAL_MS: number,
   QUIET_MUTATION_RATIO: number,
@@ -2464,9 +2411,7 @@ var DOM_READY_TIMEOUT_MS: number,
   NAVIGATION_NETWORK_BUDGET_MS: number,
   DOM_MONITOR_KEY: string,
   REQUEST_SKIP_TYPES: Set<string>,
-  NavigationReadinessTimeoutError: ReturnType<typeof createNavigationReadinessTimeoutErrorClass>,
   PDF_VIEWER_EXTENSION_PREFIX: string,
-  NetworkTracker: ReturnType<typeof createNetworkTrackerClass>,
   init_wait = __esmMin(() => {
     (init_utils$13(),
       (DOM_READY_TIMEOUT_MS = 2e3),
@@ -2486,9 +2431,7 @@ var DOM_READY_TIMEOUT_MS: number,
       (NAVIGATION_NETWORK_BUDGET_MS = 1500),
       (DOM_MONITOR_KEY = `__omowrightWaitDomMonitor`),
       (REQUEST_SKIP_TYPES = new Set([`WebSocket`, `EventSource`, `Ping`, `Prefetch`, `CSPViolationReport`])),
-      (NavigationReadinessTimeoutError = createNavigationReadinessTimeoutErrorClass()),
-      (PDF_VIEWER_EXTENSION_PREFIX = `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai`),
-      (NetworkTracker = createNetworkTrackerClass()));
+      (PDF_VIEWER_EXTENSION_PREFIX = `chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai`));
   });
 export interface ElementTarget {
   objectId: string;
@@ -4104,130 +4047,124 @@ async function dragToElement(xn: OmOPage, jn: ElementTarget, Vn: ElementTarget, 
       }`,
       ).catch(() => {})));
 }
-function createOmOFrameClass() {
-  return class xn {
-    #e: OmOPage;
-    frameId: string;
-    declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByTestId: (testId: string | RegExp) => Locator;
-    declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    constructor(xn: OmOPage, jn: string) {
-      ((this.#e = xn), (this.frameId = jn));
-    }
-    async resolveFrameId() {
-      return this.frameId;
-    }
-    label() {
-      let xn = this.#t();
-      return `frame ${xn.name || xn.url || xn.frameId}`;
-    }
-    locator(xn: string, jn: LocatorFilterOptions = {}) {
-      return new Locator(this.#e, xn, this).filter(jn);
-    }
-    getByRole(xn: string, jn: RoleSelectorOptions = {}) {
-      return this.locator(Locator.createRoleSelector(xn, jn));
-    }
-    getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp)
-        return this.locator(`internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return this.locator(jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
-    }
-    getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp) return this.locator(`text:/${xn.source}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return this.locator(jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
-    }
-    frameLocator(xn: string) {
-      return new FrameLocator(this.#e, this, xn);
-    }
-    evaluate<R>(pageFunction: () => R | PromiseLike<R>, arg?: undefined): Promise<R>;
-    evaluate<R, A>(pageFunction: (arg: A) => R | PromiseLike<R>, arg: A): Promise<R>;
-    evaluate<R = unknown>(expression: string, argOrOptions?: unknown): Promise<R>;
-    async evaluate(xn: string | ((arg: never) => unknown), jn?: unknown): Promise<unknown> {
-      return await this.#e.evaluateInFrame(this.frameId, xn, jn);
-    }
-    async $$eval(xn: string, jn: Parameters<Locator["evaluateAll"]>[0], Vn?: Parameters<Locator["evaluateAll"]>[1]) {
-      return await this.locator(xn).evaluateAll(jn, Vn);
-    }
-    url() {
-      return this.#t().url;
-    }
-    name() {
-      return this.#t().name;
-    }
-    parentFrame() {
-      let jn = this.#t().parentFrameId;
-      return jn ? new xn(this.#e, jn) : null;
-    }
-    #t() {
-      let xn = this.#e.frameManager.getFrame(this.frameId);
-      if (!xn) throw Error(`Frame is no longer available: ${this.frameId}`);
-      return xn;
-    }
-  };
+class OmOFrame {
+  #e: OmOPage;
+  frameId: string;
+  declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByTestId: (testId: string | RegExp) => Locator;
+  declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  constructor(xn: OmOPage, jn: string) {
+    ((this.#e = xn), (this.frameId = jn));
+  }
+  async resolveFrameId() {
+    return this.frameId;
+  }
+  label() {
+    let xn = this.#t();
+    return `frame ${xn.name || xn.url || xn.frameId}`;
+  }
+  locator(xn: string, jn: LocatorFilterOptions = {}) {
+    return new Locator(this.#e, xn, this).filter(jn);
+  }
+  getByRole(xn: string, jn: RoleSelectorOptions = {}) {
+    return this.locator(Locator.createRoleSelector(xn, jn));
+  }
+  getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp)
+      return this.locator(`internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return this.locator(jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
+  }
+  getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp) return this.locator(`text:/${xn.source}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return this.locator(jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
+  }
+  frameLocator(xn: string) {
+    return new FrameLocator(this.#e, this, xn);
+  }
+  evaluate<R>(pageFunction: () => R | PromiseLike<R>, arg?: undefined): Promise<R>;
+  evaluate<R, A>(pageFunction: (arg: A) => R | PromiseLike<R>, arg: A): Promise<R>;
+  evaluate<R = unknown>(expression: string, argOrOptions?: unknown): Promise<R>;
+  async evaluate(xn: string | ((arg: never) => unknown), jn?: unknown): Promise<unknown> {
+    return await this.#e.evaluateInFrame(this.frameId, xn, jn);
+  }
+  async $$eval(xn: string, jn: Parameters<Locator["evaluateAll"]>[0], Vn?: Parameters<Locator["evaluateAll"]>[1]) {
+    return await this.locator(xn).evaluateAll(jn, Vn);
+  }
+  url() {
+    return this.#t().url;
+  }
+  name() {
+    return this.#t().name;
+  }
+  parentFrame() {
+    let jn = this.#t().parentFrameId;
+    return jn ? new OmOFrame(this.#e, jn) : null;
+  }
+  #t() {
+    let xn = this.#e.frameManager.getFrame(this.frameId);
+    if (!xn) throw Error(`Frame is no longer available: ${this.frameId}`);
+    return xn;
+  }
 }
-type OmOFrame = InstanceType<typeof OmOFrame>;
-function createFrameLocatorClass() {
-  return class xn {
-    #e: OmOPage;
-    #t: FrameScope;
-    #n: string;
-    declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByTestId: (testId: string | RegExp) => Locator;
-    declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    constructor(xn: OmOPage, jn: FrameScope, Vn: string) {
-      ((this.#e = xn), (this.#t = jn), (this.#n = Vn));
-    }
-    async resolveFrameId() {
-      let xn = await this.#t.resolveFrameId(),
-        jn = await new OmOFrame(this.#e, xn)
-          .locator(this.#n)
-          .elementHandle()
-          .then((xn) => xn.contentFrame());
-      if (!jn) throw Error(`Frame locator "${this.#n}" did not resolve to an iframe`);
-      return jn.frameId;
-    }
-    label() {
-      return `frameLocator(${this.#n})`;
-    }
-    locator(xn: string, jn: LocatorFilterOptions = {}) {
-      return new Locator(this.#e, xn, this).filter(jn);
-    }
-    getByRole(xn: string, jn: RoleSelectorOptions = {}) {
-      return this.locator(Locator.createRoleSelector(xn, jn));
-    }
-    getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp)
-        return this.locator(`internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return this.locator(jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
-    }
-    getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp) return this.locator(`text:/${xn.source}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return this.locator(jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
-    }
-    frameLocator(jn: string): xn {
-      return new xn(this.#e, this, jn);
-    }
-    owner() {
-      return new Locator(this.#e, this.#n, this.#t);
-    }
-    first() {
-      return this.nth(0);
-    }
-    nth(jn: number): xn {
-      return new xn(this.#e, this.#t, `${this.#n}:nth(${jn})`);
-    }
-    last(): xn {
-      return new xn(this.#e, this.#t, `${this.#n}:nth(last)`);
-    }
-  };
+class FrameLocator {
+  #e: OmOPage;
+  #t: FrameScope;
+  #n: string;
+  declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByTestId: (testId: string | RegExp) => Locator;
+  declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  constructor(xn: OmOPage, jn: FrameScope, Vn: string) {
+    ((this.#e = xn), (this.#t = jn), (this.#n = Vn));
+  }
+  async resolveFrameId() {
+    let xn = await this.#t.resolveFrameId(),
+      jn = await new OmOFrame(this.#e, xn)
+        .locator(this.#n)
+        .elementHandle()
+        .then((xn) => xn.contentFrame());
+    if (!jn) throw Error(`Frame locator "${this.#n}" did not resolve to an iframe`);
+    return jn.frameId;
+  }
+  label() {
+    return `frameLocator(${this.#n})`;
+  }
+  locator(xn: string, jn: LocatorFilterOptions = {}) {
+    return new Locator(this.#e, xn, this).filter(jn);
+  }
+  getByRole(xn: string, jn: RoleSelectorOptions = {}) {
+    return this.locator(Locator.createRoleSelector(xn, jn));
+  }
+  getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp)
+      return this.locator(`internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return this.locator(jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
+  }
+  getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp) return this.locator(`text:/${xn.source}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return this.locator(jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
+  }
+  frameLocator(jn: string): FrameLocator {
+    return new FrameLocator(this.#e, this, jn);
+  }
+  owner() {
+    return new Locator(this.#e, this.#n, this.#t);
+  }
+  first() {
+    return this.nth(0);
+  }
+  nth(jn: number): FrameLocator {
+    return new FrameLocator(this.#e, this.#t, `${this.#n}:nth(${jn})`);
+  }
+  last(): FrameLocator {
+    return new FrameLocator(this.#e, this.#t, `${this.#n}:nth(last)`);
+  }
 }
-type FrameLocator = InstanceType<typeof FrameLocator>;
 var defaultModifierState: ModifierState,
   kSetValueInputTypes: string[],
   kTypeIntoInputTypes: string[],
@@ -4245,10 +4182,8 @@ var defaultModifierState: ModifierState,
       (ACTIONABILITY_RETRY_DELAYS_MS = [0, 100, 200]));
   }),
   frame_exports = __exportAll({ OmOFrame: () => OmOFrame, FrameLocator: () => FrameLocator }),
-  OmOFrame: ReturnType<typeof createOmOFrameClass>,
-  FrameLocator: ReturnType<typeof createFrameLocatorClass>,
   init_frame = __esmMin(() => {
-    (init_locator(), (OmOFrame = createOmOFrameClass()), (FrameLocator = createFrameLocatorClass()));
+    init_locator();
   });
 function parseBackendNodeSelector(xn: string) {
   if (!xn.startsWith(BACKEND_NODE_SELECTOR_PREFIX)) return null;
@@ -4270,1600 +4205,1581 @@ function isLocatorResolutionMiss(xn: unknown) {
       ? xn.message.startsWith(`Selector "`) || xn.message.startsWith(`Role selector not found: `)
       : !1;
 }
-function createLocatorClass() {
-  return class xn {
-    #e: OmOPage;
-    #t: string;
-    #n: FrameScope | null | undefined;
-    #composition: LocatorComposition | undefined;
-    declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByTestId: (testId: string | RegExp) => Locator;
-    declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByRole: (role: string, options?: RoleSelectorOptions) => Locator;
-    declare getByLabel: (text: string | RegExp, options?: { exact?: boolean }) => Locator;
-    declare getByText: (text: string | RegExp, options?: { exact?: boolean }) => Locator;
-    constructor(xn: OmOPage, jn: string, Vn?: FrameScope | null, composition?: LocatorComposition) {
-      if (typeof jn != `string` || jn.trim().length === 0)
-        throw Error(`Locator selector must be a non-empty string. Take a fresh snapshot and verify the ref exists.`);
-      ((this.#e = xn), (this.#n = Vn));
-      let qn = jn.trim();
-      this.#t = qn.replace(REF_SELECTOR_ALIAS_PATTERN, `$1`);
-      this.#composition = composition;
-      for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(xn))) {
-        if (name.startsWith(`getBy`) && typeof Reflect.get(xn, name) === `function`)
-          Reflect.set(this, name, (...args: unknown[]) => {
-            const child: unknown = Reflect.apply(Reflect.get(xn, name), xn, args);
-            return this.locator(this.#selectorOf(child));
-          });
-      }
+class Locator {
+  #e: OmOPage;
+  #t: string;
+  #n: FrameScope | null | undefined;
+  #composition: LocatorComposition | undefined;
+  declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByTestId: (testId: string | RegExp) => Locator;
+  declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByRole: (role: string, options?: RoleSelectorOptions) => Locator;
+  declare getByLabel: (text: string | RegExp, options?: { exact?: boolean }) => Locator;
+  declare getByText: (text: string | RegExp, options?: { exact?: boolean }) => Locator;
+  constructor(xn: OmOPage, jn: string, Vn?: FrameScope | null, composition?: LocatorComposition) {
+    if (typeof jn != `string` || jn.trim().length === 0)
+      throw Error(`Locator selector must be a non-empty string. Take a fresh snapshot and verify the ref exists.`);
+    ((this.#e = xn), (this.#n = Vn));
+    let qn = jn.trim();
+    this.#t = qn.replace(REF_SELECTOR_ALIAS_PATTERN, `$1`);
+    this.#composition = composition;
+    for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(xn))) {
+      if (name.startsWith(`getBy`) && typeof Reflect.get(xn, name) === `function`)
+        Reflect.set(this, name, (...args: unknown[]) => {
+          const child: unknown = Reflect.apply(Reflect.get(xn, name), xn, args);
+          return this.locator(this.#selectorOf(child));
+        });
     }
-    /** `child.#t`: a value without the brand raises the TypeError that private read does. */
-    #selectorOf(child: unknown) {
-      if (typeof child == `object` && child !== null && #t in child) return child.#t;
-      throw new TypeError(`Cannot read private member #t from an object whose class did not declare it`);
+  }
+  /** `child.#t`: a value without the brand raises the TypeError that private read does. */
+  #selectorOf(child: unknown) {
+    if (typeof child == `object` && child !== null && #t in child) return child.#t;
+    throw new TypeError(`Cannot read private member #t from an object whose class did not declare it`);
+  }
+  static createRoleSelector(xn: string, jn: RoleSelectorOptions = {}) {
+    let Vn = `role:${xn}`,
+      qn = (xn: string, jn: string) => {
+        Vn += `[${xn}=${jn}]`;
+      };
+    if (
+      (jn.checked !== void 0 && qn(`checked`, String(jn.checked)),
+      jn.disabled !== void 0 && qn(`disabled`, String(jn.disabled)),
+      jn.expanded !== void 0 && qn(`expanded`, String(jn.expanded)),
+      jn.includeHidden !== void 0 && qn(`include-hidden`, String(jn.includeHidden)),
+      jn.level !== void 0 && qn(`level`, String(jn.level)),
+      jn.pressed !== void 0 && qn(`pressed`, String(jn.pressed)),
+      jn.selected !== void 0 && qn(`selected`, String(jn.selected)),
+      jn.name !== void 0)
+    ) {
+      let xn = jn.name;
+      if (isRegExpValue(xn)) {
+        let jn = xn;
+        (qn(`name-regex`, encodeURIComponent(jn.source)),
+          jn.flags && qn(`name-regex-flags`, encodeURIComponent(jn.flags)));
+      } else qn(jn.exact ? `name` : `name*`, encodeURIComponent(String(xn)));
     }
-    static createRoleSelector(xn: string, jn: RoleSelectorOptions = {}) {
-      let Vn = `role:${xn}`,
-        qn = (xn: string, jn: string) => {
-          Vn += `[${xn}=${jn}]`;
-        };
-      if (
-        (jn.checked !== void 0 && qn(`checked`, String(jn.checked)),
-        jn.disabled !== void 0 && qn(`disabled`, String(jn.disabled)),
-        jn.expanded !== void 0 && qn(`expanded`, String(jn.expanded)),
-        jn.includeHidden !== void 0 && qn(`include-hidden`, String(jn.includeHidden)),
-        jn.level !== void 0 && qn(`level`, String(jn.level)),
-        jn.pressed !== void 0 && qn(`pressed`, String(jn.pressed)),
-        jn.selected !== void 0 && qn(`selected`, String(jn.selected)),
-        jn.name !== void 0)
-      ) {
-        let xn = jn.name;
-        if (isRegExpValue(xn)) {
-          let jn = xn;
-          (qn(`name-regex`, encodeURIComponent(jn.source)),
-            jn.flags && qn(`name-regex-flags`, encodeURIComponent(jn.flags)));
-        } else qn(jn.exact ? `name` : `name*`, encodeURIComponent(String(xn)));
-      }
-      return Vn;
+    return Vn;
+  }
+  async #r(): Promise<ElementTarget> {
+    if (this.#composition) {
+      const nodes = await this.#collect();
+      if (!nodes.length) throw Error(`Selector "${this.#t}" not found`);
+      return definedOrThrow(nodes[0]);
     }
-    async #r(): Promise<ElementTarget> {
-      if (this.#composition) {
-        const nodes = await this.#collect();
-        if (!nodes.length) throw Error(`Selector "${this.#t}" not found`);
-        return definedOrThrow(nodes[0]);
-      }
-      let xn = parseBackendNodeSelector(this.#t);
-      return xn
-        ? await this.#o(xn)
-        : isRef(this.#t)
-          ? await this.#a(this.#t)
-          : isRoleSelector(this.#t)
-            ? await this.#l(this.#t)
-            : await this.#c(this.#t);
-    }
-    async #i(xn: LocatorWaitState) {
-      try {
-        let jn = await this.#r();
-        if (xn === `attached`) return !0;
-        if (xn === `detached`) return !1;
-        let Vn = await isVisibleElement(this.#e, jn);
-        return xn === `visible` ? Vn : !Vn;
-      } catch (jn) {
-        if (!isLocatorResolutionMiss(jn)) throw jn;
-        return xn === `detached` || xn === `hidden`;
-      }
-    }
-    async click(xn?: ClickOptions) {
+    let xn = parseBackendNodeSelector(this.#t);
+    return xn
+      ? await this.#o(xn)
+      : isRef(this.#t)
+        ? await this.#a(this.#t)
+        : isRoleSelector(this.#t)
+          ? await this.#l(this.#t)
+          : await this.#c(this.#t);
+  }
+  async #i(xn: LocatorWaitState) {
+    try {
       let jn = await this.#r();
-      await clickElement(this.#e, jn, xn, this.#e.modifierState);
+      if (xn === `attached`) return !0;
+      if (xn === `detached`) return !1;
+      let Vn = await isVisibleElement(this.#e, jn);
+      return xn === `visible` ? Vn : !Vn;
+    } catch (jn) {
+      if (!isLocatorResolutionMiss(jn)) throw jn;
+      return xn === `detached` || xn === `hidden`;
     }
-    async fill(xn: string) {
-      try {
-        let jn = await this.#r();
-        await fillElement(this.#e, jn, xn);
-      } catch (jn) {
-        throw redactValue(jn, xn);
-      }
-    }
-    async fillSecret(xn: FillSecretOptions): Promise<FillSecretResult> {
-      let jn = fillSecretRef(xn);
-      let boxes = fillSecretBoxes(xn);
-      return await fillSecretElement(this.#e, await this.#r(), jn, boxes);
-    }
-    async selectOption(xn: SelectOptionValue | SelectOptionValue[]) {
+  }
+  async click(xn?: ClickOptions) {
+    let jn = await this.#r();
+    await clickElement(this.#e, jn, xn, this.#e.modifierState);
+  }
+  async fill(xn: string) {
+    try {
       let jn = await this.#r();
-      return await selectOptionElement(this.#e, jn, xn);
+      await fillElement(this.#e, jn, xn);
+    } catch (jn) {
+      throw redactValue(jn, xn);
     }
-    async check(xn?: { checked?: boolean }) {
-      let jn = await this.#r();
-      await checkElement(this.#e, jn, xn?.checked);
+  }
+  async fillSecret(xn: FillSecretOptions): Promise<FillSecretResult> {
+    let jn = fillSecretRef(xn);
+    let boxes = fillSecretBoxes(xn);
+    return await fillSecretElement(this.#e, await this.#r(), jn, boxes);
+  }
+  async selectOption(xn: SelectOptionValue | SelectOptionValue[]) {
+    let jn = await this.#r();
+    return await selectOptionElement(this.#e, jn, xn);
+  }
+  async check(xn?: { checked?: boolean }) {
+    let jn = await this.#r();
+    await checkElement(this.#e, jn, xn?.checked);
+  }
+  async scrollIntoViewIfNeeded() {
+    let xn = await this.#r();
+    await scrollIntoViewElement(this.#e, xn);
+  }
+  async press(xn: string) {
+    let jn = await this.#r();
+    await pressElement(this.#e, jn, xn, this.#e.keyboard);
+  }
+  async pressSequentially(xn: string, jn: { delay?: number } = {}) {
+    try {
+      let Vn = await this.#r();
+      await pressSequentiallyElement(this.#e, Vn, xn, jn.delay, this.#e.keyboard);
+    } catch (Vn) {
+      throw redactValue(Vn, xn);
     }
-    async scrollIntoViewIfNeeded() {
-      let xn = await this.#r();
-      await scrollIntoViewElement(this.#e, xn);
+  }
+  async hover() {
+    let xn = await this.#r();
+    await hoverElement(this.#e, xn);
+  }
+  async dblclick(xn?: ClickOptions) {
+    let jn = await this.#r();
+    await clickElement(this.#e, jn, { ...xn, dblClick: !0 }, this.#e.modifierState);
+  }
+  async focus() {
+    let xn = await this.#r();
+    await focusResolvedElement(this.#e, xn);
+  }
+  async blur() {
+    let xn = await this.#r();
+    await blurResolvedElement(this.#e, xn);
+  }
+  async tap() {
+    let xn = await this.#r();
+    await tapElement(this.#e, xn);
+  }
+  async clear() {
+    await this.fill(``);
+  }
+  async type(xn: string, jn: { delay?: number } = {}) {
+    await this.pressSequentially(xn, jn);
+  }
+  async uncheck() {
+    let xn = await this.#r();
+    await checkElement(this.#e, xn, !1);
+  }
+  async setChecked(xn: boolean) {
+    if (xn) {
+      await this.check();
+      return;
     }
-    async press(xn: string) {
-      let jn = await this.#r();
-      await pressElement(this.#e, jn, xn, this.#e.keyboard);
+    await this.uncheck();
+  }
+  async setInputFiles(files: string | string[] | FileInputPayload | FileInputPayload[] | null) {
+    let jn = await this.#r();
+    let xn = files === null || typeof files == `string` || Array.isArray(files) ? files : [files];
+    if (xn === null) {
+      await setInputFilesElement(this.#e, jn, []);
+      return;
     }
-    async pressSequentially(xn: string, jn: { delay?: number } = {}) {
-      try {
-        let Vn = await this.#r();
-        await pressSequentiallyElement(this.#e, Vn, xn, jn.delay, this.#e.keyboard);
-      } catch (Vn) {
-        throw redactValue(Vn, xn);
-      }
+    if (typeof xn == `string`) {
+      let Vn = await assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`));
+      await setInputFilesElement(this.#e, jn, [Vn]);
+      return;
     }
-    async hover() {
-      let xn = await this.#r();
-      await hoverElement(this.#e, xn);
+    if (xn.length === 0) {
+      await setInputFilesElement(this.#e, jn, []);
+      return;
     }
-    async dblclick(xn?: ClickOptions) {
-      let jn = await this.#r();
-      await clickElement(this.#e, jn, { ...xn, dblClick: !0 }, this.#e.modifierState);
-    }
-    async focus() {
-      let xn = await this.#r();
-      await focusResolvedElement(this.#e, xn);
-    }
-    async blur() {
-      let xn = await this.#r();
-      await blurResolvedElement(this.#e, xn);
-    }
-    async tap() {
-      let xn = await this.#r();
-      await tapElement(this.#e, xn);
-    }
-    async clear() {
-      await this.fill(``);
-    }
-    async type(xn: string, jn: { delay?: number } = {}) {
-      await this.pressSequentially(xn, jn);
-    }
-    async uncheck() {
-      let xn = await this.#r();
-      await checkElement(this.#e, xn, !1);
-    }
-    async setChecked(xn: boolean) {
-      if (xn) {
-        await this.check();
-        return;
-      }
-      await this.uncheck();
-    }
-    async setInputFiles(files: string | string[] | FileInputPayload | FileInputPayload[] | null) {
-      let jn = await this.#r();
-      let xn = files === null || typeof files == `string` || Array.isArray(files) ? files : [files];
-      if (xn === null) {
-        await setInputFilesElement(this.#e, jn, []);
-        return;
-      }
-      if (typeof xn == `string`) {
-        let Vn = await assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`));
-        await setInputFilesElement(this.#e, jn, [Vn]);
-        return;
-      }
-      if (xn.length === 0) {
-        await setInputFilesElement(this.#e, jn, []);
-        return;
-      }
-      if (startsWithFilePath(xn)) {
-        let Vn = await Promise.all(
-          xn.map(async (xn) =>
-            assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`)),
-          ),
-        );
-        await setInputFilesElement(this.#e, jn, Vn);
-        return;
-      }
-      await setInputFilesElement(
-        this.#e,
-        jn,
-        xn.map((xn) => ({
-          name: xn.name,
-          mimeType: xn.mimeType,
-          base64: Buffer.from(xn.buffer).toString(`base64`),
-        })),
+    if (startsWithFilePath(xn)) {
+      let Vn = await Promise.all(
+        xn.map(async (xn) =>
+          assertUploadableFile(await this.#e.browser.ensurePath(xn, `read`, `locator.setInputFiles`)),
+        ),
       );
+      await setInputFilesElement(this.#e, jn, Vn);
+      return;
     }
-    async dragTo(xn: Locator, jn: DragOptions = {}) {
-      let Vn = await this.#r(),
-        qn = await xn.#r();
-      await dragToElement(this.#e, Vn, qn, jn);
-    }
-    evaluate<R, A, E extends Element = HTMLElement>(
-      pageFunction: (element: E, arg: A) => R | PromiseLike<R>,
-      arg?: A,
-    ): Promise<R>;
-    evaluate<R = unknown>(expression: string, arg?: unknown): Promise<R>;
-    async evaluate(xn: string | ((element: never, arg: never) => unknown), jn?: unknown): Promise<unknown> {
-      let Vn = await this.#r(),
-        qn = typeof xn == `function` ? xn.toString() : xn;
-      return await evaluateOnElement(this.#e, Vn, qn, jn);
-    }
-    evaluateAll<R, A, E extends Element = HTMLElement>(
-      pageFunction: (elements: E[], arg: A) => R | PromiseLike<R>,
-      arg?: A,
-    ): Promise<R>;
-    evaluateAll<R = unknown>(expression: string, arg?: unknown): Promise<R>;
-    evaluateAll(pageFunction: string | ((elements: never, arg: never) => unknown), arg?: unknown): Promise<unknown>;
-    async evaluateAll(xn: string | ((elements: never, arg: never) => unknown), jn?: unknown): Promise<unknown> {
-      if (!this.#composition && isRoleSelector(this.#t))
-        throw Error(`locator.evaluateAll() does not support role selectors yet; use a CSS selector.`);
-      let Vn = this.#composition ? [] : isRef(this.#t) || parseBackendNodeSelector(this.#t) ? [this] : await this.all(),
-        qn = this.#composition ? await this.#collect() : await Promise.all(Vn.map((xn) => xn.#r())),
-        Jn = qn[0] ?? (await this.#s());
-      if (qn.some((xn) => xn.contextId !== Jn.contextId))
-        throw Error(`locator.evaluateAll() cannot pass elements from multiple frames to one page function.`);
-      let Yn = typeof xn == `function` ? xn.toString() : xn,
-        Zn = [{ value: jn }, ...qn.map((xn) => ({ objectId: xn.objectId }))],
-        { result: Qn, exceptionDetails: ei } = await this.#e.cdp.send(
-          `Runtime.callFunctionOn`,
-          {
-            functionDeclaration: `async function(arg, ...elements) {
-        var __name = (target) => target;
-        const pageFunction = (${Yn});
-        if (typeof pageFunction !== 'function') {
-          throw new Error('$$eval pageFunction must evaluate to a function');
-        }
-        return await pageFunction(elements, arg);
-      }`,
-            arguments: Zn,
-            executionContextId: Jn.contextId,
-            returnByValue: !0,
-            awaitPromise: !0,
-            userGesture: !1,
-          },
-          await this.#e.resolveSessionId(Jn.frameSessionId),
-        );
-      if (ei) throw Error(formatRuntimeException(ei, `$$eval failed`));
-      return Qn.value;
-    }
-    async boundingBox() {
-      let xn = await this.#r();
-      return await boundingBoxElement(this.#e, xn);
-    }
-    async screenshot(xn: LocatorScreenshotOptions = {}) {
-      let jn = xn.margin ?? DEFAULT_SCREENSHOT_MARGIN;
-      if (!Number.isFinite(jn) || jn < 0) throw Error(`locator.screenshot: margin must be a non-negative number`);
-      let Vn = await this.#r(),
-        qn = await evaluateOnElement<ScreenshotClip | null>(
-          this.#e,
-          Vn,
-          `function(_, margin) {
-        const rect = this.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-          return null;
-        }
-
-        const left = Math.max(0, rect.left - margin);
-        const top = Math.max(0, rect.top - margin);
-        const right = Math.min(window.innerWidth, rect.right + margin);
-        const bottom = Math.min(window.innerHeight, rect.bottom + margin);
-        const width = right - left;
-        const height = bottom - top;
-        if (width <= 0 || height <= 0) {
-          return null;
-        }
-
-        return {
-          x: left,
-          y: top,
-          width,
-          height,
-        };
-      }`,
-          jn,
-        );
-      if (!qn) throw Error(`locator.screenshot: element is not visible in the viewport`);
-      let { path: Jn, quality: Yn, timeout: Zn, type: Qn = `webp` } = xn;
-      return await this.#e.screenshot({ path: Jn, quality: Yn, timeout: Zn, type: Qn, clip: qn });
-    }
-    async isChecked() {
-      let xn = await this.#r();
-      return await isCheckedElement(this.#e, xn);
-    }
-    async inputValue() {
-      let xn = await this.#r();
-      return await inputValueElement(this.#e, xn);
-    }
-    async innerHTML() {
-      let xn = await this.#r();
-      return await innerHTMLElement(this.#e, xn);
-    }
-    async innerText() {
-      let xn = await this.#r();
-      return await innerTextElement(this.#e, xn);
-    }
-    async textContent() {
-      let xn = await this.#r();
-      return await textContentElement(this.#e, xn);
-    }
-    async elementHandle() {
-      return new ElementHandle(this.#e, await this.#r());
-    }
-    async count() {
-      if (this.#composition) return (await this.#collect()).length;
-      if (isRef(this.#t))
-        try {
-          return (await this.#a(this.#t), 1);
-        } catch (xn) {
-          if (xn instanceof RefStaleError) return 0;
-          throw xn;
-        }
-      if (isRoleSelector(this.#t)) {
-        let xn = NTH_SELECTOR_PATTERN.test(this.#t),
-          { nth: jn, ...Vn } = this.#p(this.#t),
-          qn = await this.#d(),
-          Jn = 0;
-        for (let { frameId: xn } of qn) {
-          let jn = this.#e.frameManager.getFrame(xn);
-          jn?.isolatedContextId &&
-            (Jn += await this.#m(await this.#e.resolveSessionId(jn.sessionId), jn.isolatedContextId, {
-              ...Vn,
-              sealedDocument: await this.#sealed(xn),
-            }));
-        }
-        return xn ? +(Jn > 0 && (jn === `last` || jn < Jn)) : Jn;
+    await setInputFilesElement(
+      this.#e,
+      jn,
+      xn.map((xn) => ({
+        name: xn.name,
+        mimeType: xn.mimeType,
+        base64: Buffer.from(xn.buffer).toString(`base64`),
+      })),
+    );
+  }
+  async dragTo(xn: Locator, jn: DragOptions = {}) {
+    let Vn = await this.#r(),
+      qn = await xn.#r();
+    await dragToElement(this.#e, Vn, qn, jn);
+  }
+  evaluate<R, A, E extends Element = HTMLElement>(
+    pageFunction: (element: E, arg: A) => R | PromiseLike<R>,
+    arg?: A,
+  ): Promise<R>;
+  evaluate<R = unknown>(expression: string, arg?: unknown): Promise<R>;
+  async evaluate(xn: string | ((element: never, arg: never) => unknown), jn?: unknown): Promise<unknown> {
+    let Vn = await this.#r(),
+      qn = typeof xn == `function` ? xn.toString() : xn;
+    return await evaluateOnElement(this.#e, Vn, qn, jn);
+  }
+  evaluateAll<R, A, E extends Element = HTMLElement>(
+    pageFunction: (elements: E[], arg: A) => R | PromiseLike<R>,
+    arg?: A,
+  ): Promise<R>;
+  evaluateAll<R = unknown>(expression: string, arg?: unknown): Promise<R>;
+  evaluateAll(pageFunction: string | ((elements: never, arg: never) => unknown), arg?: unknown): Promise<unknown>;
+  async evaluateAll(xn: string | ((elements: never, arg: never) => unknown), jn?: unknown): Promise<unknown> {
+    if (!this.#composition && isRoleSelector(this.#t))
+      throw Error(`locator.evaluateAll() does not support role selectors yet; use a CSS selector.`);
+    let Vn = this.#composition ? [] : isRef(this.#t) || parseBackendNodeSelector(this.#t) ? [this] : await this.all(),
+      qn = this.#composition ? await this.#collect() : await Promise.all(Vn.map((xn) => xn.#r())),
+      Jn = qn[0] ?? (await this.#s());
+    if (qn.some((xn) => xn.contextId !== Jn.contextId))
+      throw Error(`locator.evaluateAll() cannot pass elements from multiple frames to one page function.`);
+    let Yn = typeof xn == `function` ? xn.toString() : xn,
+      Zn = [{ value: jn }, ...qn.map((xn) => ({ objectId: xn.objectId }))],
+      { result: Qn, exceptionDetails: ei } = await this.#e.cdp.send(
+        `Runtime.callFunctionOn`,
+        {
+          functionDeclaration: `async function(arg, ...elements) {
+      var __name = (target) => target;
+      const pageFunction = (${Yn});
+      if (typeof pageFunction !== 'function') {
+        throw new Error('$$eval pageFunction must evaluate to a function');
       }
-      let xn = NTH_SELECTOR_PATTERN.test(this.#t),
-        jn = this.#f(this.#t),
-        Vn = await this.#u();
-      return await this.#e.evaluateInFrame<number>(
+      return await pageFunction(elements, arg);
+    }`,
+          arguments: Zn,
+          executionContextId: Jn.contextId,
+          returnByValue: !0,
+          awaitPromise: !0,
+          userGesture: !1,
+        },
+        await this.#e.resolveSessionId(Jn.frameSessionId),
+      );
+    if (ei) throw Error(formatRuntimeException(ei, `$$eval failed`));
+    return Qn.value;
+  }
+  async boundingBox() {
+    let xn = await this.#r();
+    return await boundingBoxElement(this.#e, xn);
+  }
+  async screenshot(xn: LocatorScreenshotOptions = {}) {
+    let jn = xn.margin ?? DEFAULT_SCREENSHOT_MARGIN;
+    if (!Number.isFinite(jn) || jn < 0) throw Error(`locator.screenshot: margin must be a non-negative number`);
+    let Vn = await this.#r(),
+      qn = await evaluateOnElement<ScreenshotClip | null>(
+        this.#e,
         Vn,
-        `function(query) {
-        const textMatching = (${createTextMatching.toString()})(undefined, undefined, false, query.sealedDocument === true, query.testIdAttribute);
-        const selectorGuard = (${createSelectorGuard.toString()})(query.sealedDocument === true, query.testIdAttribute);
-        const parseTextMatcher = (raw) => {
-          if (!raw) return null;
-          if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
-            const lastSlash = raw.lastIndexOf('/');
-            return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
+        `function(_, margin) {
+      const rect = this.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
+      }
+
+      const left = Math.max(0, rect.left - margin);
+      const top = Math.max(0, rect.top - margin);
+      const right = Math.min(window.innerWidth, rect.right + margin);
+      const bottom = Math.min(window.innerHeight, rect.bottom + margin);
+      const width = right - left;
+      const height = bottom - top;
+      if (width <= 0 || height <= 0) {
+        return null;
+      }
+
+      return {
+        x: left,
+        y: top,
+        width,
+        height,
+      };
+    }`,
+        jn,
+      );
+    if (!qn) throw Error(`locator.screenshot: element is not visible in the viewport`);
+    let { path: Jn, quality: Yn, timeout: Zn, type: Qn = `webp` } = xn;
+    return await this.#e.screenshot({ path: Jn, quality: Yn, timeout: Zn, type: Qn, clip: qn });
+  }
+  async isChecked() {
+    let xn = await this.#r();
+    return await isCheckedElement(this.#e, xn);
+  }
+  async inputValue() {
+    let xn = await this.#r();
+    return await inputValueElement(this.#e, xn);
+  }
+  async innerHTML() {
+    let xn = await this.#r();
+    return await innerHTMLElement(this.#e, xn);
+  }
+  async innerText() {
+    let xn = await this.#r();
+    return await innerTextElement(this.#e, xn);
+  }
+  async textContent() {
+    let xn = await this.#r();
+    return await textContentElement(this.#e, xn);
+  }
+  async elementHandle() {
+    return new ElementHandle(this.#e, await this.#r());
+  }
+  async count() {
+    if (this.#composition) return (await this.#collect()).length;
+    if (isRef(this.#t))
+      try {
+        return (await this.#a(this.#t), 1);
+      } catch (xn) {
+        if (xn instanceof RefStaleError) return 0;
+        throw xn;
+      }
+    if (isRoleSelector(this.#t)) {
+      let xn = NTH_SELECTOR_PATTERN.test(this.#t),
+        { nth: jn, ...Vn } = this.#p(this.#t),
+        qn = await this.#d(),
+        Jn = 0;
+      for (let { frameId: xn } of qn) {
+        let jn = this.#e.frameManager.getFrame(xn);
+        jn?.isolatedContextId &&
+          (Jn += await this.#m(await this.#e.resolveSessionId(jn.sessionId), jn.isolatedContextId, {
+            ...Vn,
+            sealedDocument: await this.#sealed(xn),
+          }));
+      }
+      return xn ? +(Jn > 0 && (jn === `last` || jn < Jn)) : Jn;
+    }
+    let xn = NTH_SELECTOR_PATTERN.test(this.#t),
+      jn = this.#f(this.#t),
+      Vn = await this.#u();
+    return await this.#e.evaluateInFrame<number>(
+      Vn,
+      `function(query) {
+      const textMatching = (${createTextMatching.toString()})(undefined, undefined, false, query.sealedDocument === true, query.testIdAttribute);
+      const selectorGuard = (${createSelectorGuard.toString()})(query.sealedDocument === true, query.testIdAttribute);
+      const parseTextMatcher = (raw) => {
+        if (!raw) return null;
+        if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
+          const lastSlash = raw.lastIndexOf('/');
+          return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
+        }
+        const parseLiteral = (value) => {
+          try {
+            return JSON.parse(value);
+          } catch {
+            return value;
           }
-          const parseLiteral = (value) => {
-            try {
-              return JSON.parse(value);
-            } catch {
-              return value;
-            }
-          };
-          if (raw.startsWith('exact:')) {
-            return { exact: parseLiteral(raw.slice(6)) };
-          }
-          return { contains: parseLiteral(raw) };
         };
-        const matchesText = textMatching.matchesText;
-        // getByPlaceholder/AltText/Title/TestId match like Playwright: a RegExp tests the raw attribute value,
-        // "..."s is the whole case-sensitive value and "..."i a case-insensitive substring.
-        const parseAttributeMatcher = (raw) => {
-          if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
-            const lastSlash = raw.lastIndexOf('/');
-            return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
-          }
-          return { value: JSON.parse(raw.slice(0, -1)), exact: raw.endsWith('s') };
-        };
-        const matchesAttribute = (node, attribute) => {
-          const value = textMatching.attributeValue(node, attribute.name);
-          if (value === null) return false;
-          const matcher = attribute.matcher;
-          if (matcher instanceof RegExp) {
-            matcher.lastIndex = 0;
-            return matcher.test(value);
-          }
-          return matcher.exact ? value === matcher.value : value.toLowerCase().includes(matcher.value.toLowerCase());
-        };
-        const splitSteps = (value) => value.split(/\\s*>>\\s*/).map((step) => step.trim()).filter(Boolean);
-        const parseStep = (rawStep) => {
-          const nthMatch = rawStep.match(/^(.*):nth\\((\\d+|last)\\)$/s);
-          const rawBase = nthMatch ? (nthMatch[1] || '').trim() || '*' : rawStep;
-          const nth = nthMatch ? nthMatch[2] === 'last' ? 'last' : Number.parseInt(nthMatch[2], 10) : null;
-          const hasTextMatch = rawBase.match(/^(.*):has-text\\((.*)\\)$/s);
-          const base = hasTextMatch ? (hasTextMatch[1] || '').trim() || '*' : rawBase;
-          const hasText = hasTextMatch ? parseTextMatcher((hasTextMatch[2] || '').trim()) : null;
-          if (base.startsWith('text:')) {
-            return {
-              kind: 'text',
-              matcher: parseTextMatcher(base.slice(5)),
-              hasText,
-              nth,
-            };
-          }
-          if (base.startsWith('internal:label:')) {
-            return {
-              kind: 'label',
-              matcher: parseTextMatcher(base.slice(15)),
-              hasText,
-              nth,
-            };
-          }
-          const attributeMatch = base.match(/^internal:attr=\\[([^=\\]]+)=(.*)\\]$/s);
-          if (attributeMatch) {
-            return {
-              kind: 'attribute',
-              selector: '[' + CSS.escape(attributeMatch[1]) + ']',
-              attribute: { name: attributeMatch[1], matcher: parseAttributeMatcher(attributeMatch[2]) },
-              hasText,
-              nth,
-            };
-          }
+        if (raw.startsWith('exact:')) {
+          return { exact: parseLiteral(raw.slice(6)) };
+        }
+        return { contains: parseLiteral(raw) };
+      };
+      const matchesText = textMatching.matchesText;
+      // getByPlaceholder/AltText/Title/TestId match like Playwright: a RegExp tests the raw attribute value,
+      // "..."s is the whole case-sensitive value and "..."i a case-insensitive substring.
+      const parseAttributeMatcher = (raw) => {
+        if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
+          const lastSlash = raw.lastIndexOf('/');
+          return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
+        }
+        return { value: JSON.parse(raw.slice(0, -1)), exact: raw.endsWith('s') };
+      };
+      const matchesAttribute = (node, attribute) => {
+        const value = textMatching.attributeValue(node, attribute.name);
+        if (value === null) return false;
+        const matcher = attribute.matcher;
+        if (matcher instanceof RegExp) {
+          matcher.lastIndex = 0;
+          return matcher.test(value);
+        }
+        return matcher.exact ? value === matcher.value : value.toLowerCase().includes(matcher.value.toLowerCase());
+      };
+      const splitSteps = (value) => value.split(/\\s*>>\\s*/).map((step) => step.trim()).filter(Boolean);
+      const parseStep = (rawStep) => {
+        const nthMatch = rawStep.match(/^(.*):nth\\((\\d+|last)\\)$/s);
+        const rawBase = nthMatch ? (nthMatch[1] || '').trim() || '*' : rawStep;
+        const nth = nthMatch ? nthMatch[2] === 'last' ? 'last' : Number.parseInt(nthMatch[2], 10) : null;
+        const hasTextMatch = rawBase.match(/^(.*):has-text\\((.*)\\)$/s);
+        const base = hasTextMatch ? (hasTextMatch[1] || '').trim() || '*' : rawBase;
+        const hasText = hasTextMatch ? parseTextMatcher((hasTextMatch[2] || '').trim()) : null;
+        if (base.startsWith('text:')) {
           return {
-            kind: 'css',
-            selector: base,
+            kind: 'text',
+            matcher: parseTextMatcher(base.slice(5)),
             hasText,
             nth,
           };
+        }
+        if (base.startsWith('internal:label:')) {
+          return {
+            kind: 'label',
+            matcher: parseTextMatcher(base.slice(15)),
+            hasText,
+            nth,
+          };
+        }
+        const attributeMatch = base.match(/^internal:attr=\\[([^=\\]]+)=(.*)\\]$/s);
+        if (attributeMatch) {
+          return {
+            kind: 'attribute',
+            selector: '[' + CSS.escape(attributeMatch[1]) + ']',
+            attribute: { name: attributeMatch[1], matcher: parseAttributeMatcher(attributeMatch[2]) },
+            hasText,
+            nth,
+          };
+        }
+        return {
+          kind: 'css',
+          selector: base,
+          hasText,
+          nth,
         };
-        const queryOpenShadowAll = (${queryOpenShadowAll.toString()});
-        const descendants = (root) => queryOpenShadowAll(root, '*');
-        const textMatches = (root, matcher) => {
-          const matches = descendants(root).filter((node) => matcher && matchesText(node, matcher));
-          return matches.filter((node) => !Array.from(node.children).some((child) => matchesText(child, matcher)) && !(node.shadowRoot && matchesText(node.shadowRoot, matcher)));
-        };
-        // Some sites duplicate the same visible label onto hidden or zero-sized inputs.
-        // Prefer the actionable associated control so getByLabel() doesn't latch onto
-        // an inert duplicate and fail later in the actionability pipeline.
-        const labelMatches = (root, matcher) => {
-          const controls = descendants(root).filter((node) => matcher && textMatching.labels(node).some((label) => textMatching.matches(label, matcher)));
-          controls.sort((a, b) => {
-            const rank = (node) => {
-              let score = 0;
-              if (node.isConnected) score += 100;
-              const style = node.ownerDocument?.defaultView?.getComputedStyle?.(node);
-              if (style && style.display !== 'none' && style.visibility !== 'hidden') {
-                score += 10;
-              }
-              const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
-              if (rect && rect.width > 0 && rect.height > 0) {
-                score += 1;
-              }
-              return score;
-            };
-            return rank(b) - rank(a);
-          });
-          return controls;
-        };
-        const queryAll = (value) => {
-          const steps = splitSteps(value);
-          let roots = [document];
-          for (const rawStep of steps) {
-            const step = parseStep(rawStep);
-            const next = [];
-            const seen = new Set();
-            for (const root of roots) {
-              let matches = step.kind === 'attribute'
-                ? queryOpenShadowAll(root, step.selector).filter((node) => matchesAttribute(node, step.attribute))
-                : step.kind === 'text'
-                ? textMatches(root, step.matcher)
-                : step.kind === 'label'
-                  ? labelMatches(root, step.matcher)
-                  : (selectorGuard.assertSelectorAllowed(step.selector, document), queryOpenShadowAll(root, step.selector));
-              if (step.hasText) {
-                matches = matches.filter((node) => matchesText(node, step.hasText));
-              }
-              if (step.nth !== null) {
-                const index = step.nth === 'last' ? matches.length - 1 : step.nth;
-                matches = matches[index] ? [matches[index]] : [];
-              }
-              for (const node of matches) {
-                if (seen.has(node)) continue;
-                seen.add(node);
-                next.push(node);
-              }
+      };
+      const queryOpenShadowAll = (${queryOpenShadowAll.toString()});
+      const descendants = (root) => queryOpenShadowAll(root, '*');
+      const textMatches = (root, matcher) => {
+        const matches = descendants(root).filter((node) => matcher && matchesText(node, matcher));
+        return matches.filter((node) => !Array.from(node.children).some((child) => matchesText(child, matcher)) && !(node.shadowRoot && matchesText(node.shadowRoot, matcher)));
+      };
+      // Some sites duplicate the same visible label onto hidden or zero-sized inputs.
+      // Prefer the actionable associated control so getByLabel() doesn't latch onto
+      // an inert duplicate and fail later in the actionability pipeline.
+      const labelMatches = (root, matcher) => {
+        const controls = descendants(root).filter((node) => matcher && textMatching.labels(node).some((label) => textMatching.matches(label, matcher)));
+        controls.sort((a, b) => {
+          const rank = (node) => {
+            let score = 0;
+            if (node.isConnected) score += 100;
+            const style = node.ownerDocument?.defaultView?.getComputedStyle?.(node);
+            if (style && style.display !== 'none' && style.visibility !== 'hidden') {
+              score += 10;
             }
-            roots = next;
+            const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+            if (rect && rect.width > 0 && rect.height > 0) {
+              score += 1;
+            }
+            return score;
+          };
+          return rank(b) - rank(a);
+        });
+        return controls;
+      };
+      const queryAll = (value) => {
+        const steps = splitSteps(value);
+        let roots = [document];
+        for (const rawStep of steps) {
+          const step = parseStep(rawStep);
+          const next = [];
+          const seen = new Set();
+          for (const root of roots) {
+            let matches = step.kind === 'attribute'
+              ? queryOpenShadowAll(root, step.selector).filter((node) => matchesAttribute(node, step.attribute))
+              : step.kind === 'text'
+              ? textMatches(root, step.matcher)
+              : step.kind === 'label'
+                ? labelMatches(root, step.matcher)
+                : (selectorGuard.assertSelectorAllowed(step.selector, document), queryOpenShadowAll(root, step.selector));
+            if (step.hasText) {
+              matches = matches.filter((node) => matchesText(node, step.hasText));
+            }
+            if (step.nth !== null) {
+              const index = step.nth === 'last' ? matches.length - 1 : step.nth;
+              matches = matches[index] ? [matches[index]] : [];
+            }
+            for (const node of matches) {
+              if (seen.has(node)) continue;
+              seen.add(node);
+              next.push(node);
+            }
           }
-          return roots;
-        };
-        const nodes = queryAll(query.selector);
-        const index = query.nth === 'last' ? nodes.length - 1 : query.nth;
-        return query.hasNth ? (nodes[index] ? 1 : 0) : nodes.length;
-      }`,
-        {
-          selector: jn.selector,
-          nth: jn.nth,
-          hasNth: xn,
-          sealedDocument: await this.#sealed(Vn),
-          testIdAttribute: testIdAttributeName,
-        },
-      );
+          roots = next;
+        }
+        return roots;
+      };
+      const nodes = queryAll(query.selector);
+      const index = query.nth === 'last' ? nodes.length - 1 : query.nth;
+      return query.hasNth ? (nodes[index] ? 1 : 0) : nodes.length;
+    }`,
+      {
+        selector: jn.selector,
+        nth: jn.nth,
+        hasNth: xn,
+        sealedDocument: await this.#sealed(Vn),
+        testIdAttribute: testIdAttributeName,
+      },
+    );
+  }
+  async getAttribute(xn: string) {
+    let jn = await this.#r();
+    return await getAttributeElement(this.#e, jn, xn);
+  }
+  async isDisabled() {
+    let xn = await this.#r();
+    return await isDisabledElement(this.#e, xn);
+  }
+  async isEditable() {
+    let xn = await this.#r();
+    return await isEditableElement(this.#e, xn);
+  }
+  async isEnabled() {
+    let xn = await this.#r();
+    return await isEnabledElement(this.#e, xn);
+  }
+  async isHidden() {
+    let xn = await this.#r();
+    return await isHiddenElement(this.#e, xn);
+  }
+  async isVisible() {
+    let xn = await this.#r();
+    return await isVisibleElement(this.#e, xn);
+  }
+  async dispatchEvent(xn: string, jn?: object) {
+    let Vn = await this.#r();
+    await dispatchEventElement(this.#e, Vn, xn, jn);
+  }
+  async waitFor(xn: { state?: LocatorWaitState; timeout?: number } = {}) {
+    let jn = xn.state ?? `visible`;
+    if (!LOCATOR_WAIT_STATES.includes(jn)) throw Error(`locator.waitFor: invalid state "${jn}"`);
+    let Vn = xn.timeout ?? DEFAULT_LOCATOR_WAIT_TIMEOUT_MS;
+    if (!Number.isFinite(Vn) || Vn < 0) throw Error(`locator.waitFor: timeout must be a non-negative number`);
+    let qn = Date.now(),
+      Jn = 0;
+    for (;;) {
+      if (await this.#i(jn)) return;
+      if (Date.now() - qn >= Vn)
+        throw Error(`locator.waitFor: timed out after ${Vn}ms waiting for ${this} to be ${jn}`);
+      await sleep$12(LOCATOR_WAIT_POLL_INTERVALS[Math.min(Jn++, LOCATOR_WAIT_POLL_INTERVALS.length - 1)]);
     }
-    async getAttribute(xn: string) {
-      let jn = await this.#r();
-      return await getAttributeElement(this.#e, jn, xn);
+  }
+  first() {
+    return this.nth(0);
+  }
+  nth(index: number): Locator {
+    return this.#composition
+      ? new Locator(this.#e, this.#t, this.#n, { source: this, index })
+      : new Locator(this.#e, `${this.#t}:nth(${index})`, this.#n);
+  }
+  last(): Locator {
+    return this.#composition
+      ? new Locator(this.#e, this.#t, this.#n, { source: this, index: -1 })
+      : new Locator(
+          this.#e,
+          isRef(this.#t) || parseBackendNodeSelector(this.#t) ? this.#t : `${this.#t}:nth(last)`,
+          this.#n,
+        );
+  }
+  locator(selector: string, options: LocatorFilterOptions = {}): Locator {
+    const child = new Locator(this.#e, selector, this.#n);
+    return new Locator(this.#e, selector, this.#n, { source: this, child }).filter(options);
+  }
+  filter(options: LocatorFilterOptions = {}): Locator {
+    for (const key of Object.keys(options))
+      if (!["has", "hasNot", "hasText", "hasNotText", "visible"].includes(key))
+        throw Error(`Unknown locator.filter option: ${key}`);
+    for (const key of ["has", "hasNot"] as const) {
+      const value: unknown = options[key];
+      if (value !== undefined && (!(value instanceof Locator) || value.#e !== this.#e || value.#n !== this.#n))
+        throw Error(`locator.filter ${key} must be a locator in the same frame`);
     }
-    async isDisabled() {
-      let xn = await this.#r();
-      return await isDisabledElement(this.#e, xn);
+    return Object.keys(options).length
+      ? new Locator(this.#e, this.#t, this.#n, { source: this, filters: { ...options } })
+      : this;
+  }
+  and(locator: Locator) {
+    return this.#combine("and", locator);
+  }
+  or(locator: Locator) {
+    return this.#combine("or", locator);
+  }
+  #combine(mode: "and" | "or", locator: unknown): Locator {
+    if (!(locator instanceof Locator) || locator.#e !== this.#e || locator.#n !== this.#n)
+      throw Error(`locator.${mode}: argument must be a locator in the same frame`);
+    return new Locator(this.#e, this.#t, this.#n, { source: this, [mode]: locator });
+  }
+  async allTextContents() {
+    return await Promise.all(
+      (await this.#collect()).map(async (node) => (await textContentElement(this.#e, node)) ?? ""),
+    );
+  }
+  async allInnerTexts() {
+    return await Promise.all((await this.#collect()).map((node) => innerTextElement(this.#e, node)));
+  }
+  async #collect(scope?: ElementTarget[]): Promise<ElementTarget[]> {
+    let nodes: ElementTarget[];
+    const plan = this.#composition;
+    if (!plan && scope !== undefined && NTH_SELECTOR_PATTERN.test(this.#t)) {
+      const { selector, nth } = this.#f(this.#t);
+      const matches = await new Locator(this.#e, selector, this.#n).#collect(scope);
+      const node = matches.at(nth === "last" ? -1 : nth);
+      return node ? [node] : [];
     }
-    async isEditable() {
-      let xn = await this.#r();
-      return await isEditableElement(this.#e, xn);
-    }
-    async isEnabled() {
-      let xn = await this.#r();
-      return await isEnabledElement(this.#e, xn);
-    }
-    async isHidden() {
-      let xn = await this.#r();
-      return await isHiddenElement(this.#e, xn);
-    }
-    async isVisible() {
-      let xn = await this.#r();
-      return await isVisibleElement(this.#e, xn);
-    }
-    async dispatchEvent(xn: string, jn?: object) {
-      let Vn = await this.#r();
-      await dispatchEventElement(this.#e, Vn, xn, jn);
-    }
-    async waitFor(xn: { state?: LocatorWaitState; timeout?: number } = {}) {
-      let jn = xn.state ?? `visible`;
-      if (!LOCATOR_WAIT_STATES.includes(jn)) throw Error(`locator.waitFor: invalid state "${jn}"`);
-      let Vn = xn.timeout ?? DEFAULT_LOCATOR_WAIT_TIMEOUT_MS;
-      if (!Number.isFinite(Vn) || Vn < 0) throw Error(`locator.waitFor: timeout must be a non-negative number`);
-      let qn = Date.now(),
-        Jn = 0;
-      for (;;) {
-        if (await this.#i(jn)) return;
-        if (Date.now() - qn >= Vn)
-          throw Error(`locator.waitFor: timed out after ${Vn}ms waiting for ${this} to be ${jn}`);
-        await sleep$12(LOCATOR_WAIT_POLL_INTERVALS[Math.min(Jn++, LOCATOR_WAIT_POLL_INTERVALS.length - 1)]);
-      }
-    }
-    first() {
-      return this.nth(0);
-    }
-    nth(index: number): xn {
-      return this.#composition
-        ? new xn(this.#e, this.#t, this.#n, { source: this, index })
-        : new xn(this.#e, `${this.#t}:nth(${index})`, this.#n);
-    }
-    last(): xn {
-      return this.#composition
-        ? new xn(this.#e, this.#t, this.#n, { source: this, index: -1 })
-        : new xn(
-            this.#e,
-            isRef(this.#t) || parseBackendNodeSelector(this.#t) ? this.#t : `${this.#t}:nth(last)`,
-            this.#n,
-          );
-    }
-    locator(selector: string, options: LocatorFilterOptions = {}): xn {
-      const child = new xn(this.#e, selector, this.#n);
-      return new xn(this.#e, selector, this.#n, { source: this, child }).filter(options);
-    }
-    filter(options: LocatorFilterOptions = {}): xn {
-      for (const key of Object.keys(options))
-        if (!["has", "hasNot", "hasText", "hasNotText", "visible"].includes(key))
-          throw Error(`Unknown locator.filter option: ${key}`);
-      for (const key of ["has", "hasNot"] as const) {
-        const value: unknown = options[key];
-        if (value !== undefined && (!(value instanceof xn) || value.#e !== this.#e || value.#n !== this.#n))
-          throw Error(`locator.filter ${key} must be a locator in the same frame`);
-      }
-      return Object.keys(options).length
-        ? new xn(this.#e, this.#t, this.#n, { source: this, filters: { ...options } })
-        : this;
-    }
-    and(locator: Locator) {
-      return this.#combine("and", locator);
-    }
-    or(locator: Locator) {
-      return this.#combine("or", locator);
-    }
-    #combine(mode: "and" | "or", locator: unknown): xn {
-      if (!(locator instanceof xn) || locator.#e !== this.#e || locator.#n !== this.#n)
-        throw Error(`locator.${mode}: argument must be a locator in the same frame`);
-      return new xn(this.#e, this.#t, this.#n, { source: this, [mode]: locator });
-    }
-    async allTextContents() {
-      return await Promise.all(
-        (await this.#collect()).map(async (node) => (await textContentElement(this.#e, node)) ?? ""),
-      );
-    }
-    async allInnerTexts() {
-      return await Promise.all((await this.#collect()).map((node) => innerTextElement(this.#e, node)));
-    }
-    async #collect(scope?: ElementTarget[]): Promise<ElementTarget[]> {
-      let nodes: ElementTarget[];
-      const plan = this.#composition;
-      if (!plan && scope !== undefined && NTH_SELECTOR_PATTERN.test(this.#t)) {
-        const { selector, nth } = this.#f(this.#t);
-        const matches = await new xn(this.#e, selector, this.#n).#collect(scope);
-        const node = matches.at(nth === "last" ? -1 : nth);
+    if (plan) {
+      nodes = await plan.source.#collect(scope);
+      if (plan.child) return plan.child.#collect(nodes);
+      if (plan.and || plan.or)
+        return await this.#merge(
+          nodes,
+          await definedOrThrow(plan.and ?? plan.or).#collect(scope),
+          plan.and ? "and" : "or",
+        );
+      if (plan.index !== undefined) {
+        const node = nodes.at(plan.index);
         return node ? [node] : [];
       }
-      if (plan) {
-        nodes = await plan.source.#collect(scope);
-        if (plan.child) return plan.child.#collect(nodes);
-        if (plan.and || plan.or)
-          return await this.#merge(
-            nodes,
-            await definedOrThrow(plan.and ?? plan.or).#collect(scope),
-            plan.and ? "and" : "or",
-          );
-        if (plan.index !== undefined) {
-          const node = nodes.at(plan.index);
-          return node ? [node] : [];
-        }
-        const options = definedOrThrow(plan.filters);
-        const filtered: ElementTarget[] = [];
-        for (const node of nodes) {
-          if (options.hasText !== undefined || options.hasNotText !== undefined) {
-            // #379: the sealed text form (placeholder for a sealed subtree or a sealed frame), so a
-            // filter cannot confirm a guessed secret.
-            const text = (await textContentElement(this.#e, node)) ?? ``;
-            const matchesText = (matcher: string | RegExp) =>
-              isRegExpValue(matcher)
-                ? new RegExp(matcher.source, matcher.flags).test(text)
-                : text.replace(/\s+/g, ` `).trim().toLowerCase().includes(matcher.toLowerCase());
-            if (options.hasText !== undefined && !matchesText(options.hasText)) continue;
-            if (options.hasNotText !== undefined && matchesText(options.hasNotText)) continue;
-          }
-          if (options.visible !== undefined && (await isVisibleElement(this.#e, node)) !== options.visible) continue;
-          if (options.has && (await options.has.#collect([node])).length === 0) continue;
-          if (options.hasNot && (await options.hasNot.#collect([node])).length !== 0) continue;
-          filtered.push(node);
-        }
-        return filtered;
-      }
-      if (scope !== undefined && !isRef(this.#t) && !parseBackendNodeSelector(this.#t) && !isRoleSelector(this.#t)) {
-        // CSS, text and label steps start at the scope roots, so a chained selector resolves inside each root and never above it.
-        const count = await this.#c(this.#t, scope, !0);
-        nodes = [];
-        for (let index = 0; index < count; index++) nodes.push(await this.#c(`${this.#t}:nth(${index})`, scope));
-        return nodes;
-      }
-      if (isRef(this.#t) || parseBackendNodeSelector(this.#t)) {
-        try {
-          nodes = [await this.#r()];
-        } catch (error) {
-          if (!isLocatorResolutionMiss(error)) throw error;
-          nodes = [];
-        }
-      } else {
-        const count = await this.count();
-        nodes = [];
-        for (let index = 0; index < count; index++) {
-          const locator = NTH_SELECTOR_PATTERN.test(this.#t)
-            ? this
-            : new xn(this.#e, `${this.#t}:nth(${index})`, this.#n);
-          nodes.push(await locator.#r());
-        }
-      }
-      if (scope === undefined) return nodes;
-      const scoped: ElementTarget[] = [];
+      const options = definedOrThrow(plan.filters);
+      const filtered: ElementTarget[] = [];
       for (const node of nodes) {
-        for (const root of scope) {
-          if (root.contextId !== node.contextId || root.frameSessionId !== node.frameSessionId) continue;
-          const { result, exceptionDetails } = await this.#e.cdp.send(
-            "Runtime.callFunctionOn",
-            {
-              objectId: root.objectId,
-              functionDeclaration: `function(node){
-          if(node===this)return false;
-          for(let parent=node.parentNode||node.host;parent;parent=parent.parentNode||parent.host)if(parent===this)return true;
-          return false;
-        }`,
-              arguments: [{ objectId: node.objectId }],
-              returnByValue: true,
-            },
-            await this.#e.resolveSessionId(root.frameSessionId),
-          );
-          if (exceptionDetails)
-            throw Error(formatRuntimeException(exceptionDetails, "Locator scope evaluation failed"));
-          if (result.value) {
-            scoped.push(node);
-            break;
-          }
+        if (options.hasText !== undefined || options.hasNotText !== undefined) {
+          // #379: the sealed text form (placeholder for a sealed subtree or a sealed frame), so a
+          // filter cannot confirm a guessed secret.
+          const text = (await textContentElement(this.#e, node)) ?? ``;
+          const matchesText = (matcher: string | RegExp) =>
+            isRegExpValue(matcher)
+              ? new RegExp(matcher.source, matcher.flags).test(text)
+              : text.replace(/\s+/g, ` `).trim().toLowerCase().includes(matcher.toLowerCase());
+          if (options.hasText !== undefined && !matchesText(options.hasText)) continue;
+          if (options.hasNotText !== undefined && matchesText(options.hasNotText)) continue;
         }
+        if (options.visible !== undefined && (await isVisibleElement(this.#e, node)) !== options.visible) continue;
+        if (options.has && (await options.has.#collect([node])).length === 0) continue;
+        if (options.hasNot && (await options.hasNot.#collect([node])).length !== 0) continue;
+        filtered.push(node);
       }
-      return scoped;
+      return filtered;
     }
-    async #merge(left: ElementTarget[], right: ElementTarget[], mode: "and" | "or") {
-      const nodes = [...left, ...right],
-        groups = new Map<string, number[]>();
-      nodes.forEach((node, index) => {
-        const key = `${node.frameSessionId} ${node.contextId}`;
-        groups.has(key) ? definedOrThrow(groups.get(key)).push(index) : groups.set(key, [index]);
-      });
-      const merged: ElementTarget[] = [];
-      for (const indexes of groups.values()) {
-        const group = indexes.map((index) => definedOrThrow(nodes[index]));
+    if (scope !== undefined && !isRef(this.#t) && !parseBackendNodeSelector(this.#t) && !isRoleSelector(this.#t)) {
+      // CSS, text and label steps start at the scope roots, so a chained selector resolves inside each root and never above it.
+      const count = await this.#c(this.#t, scope, !0);
+      nodes = [];
+      for (let index = 0; index < count; index++) nodes.push(await this.#c(`${this.#t}:nth(${index})`, scope));
+      return nodes;
+    }
+    if (isRef(this.#t) || parseBackendNodeSelector(this.#t)) {
+      try {
+        nodes = [await this.#r()];
+      } catch (error) {
+        if (!isLocatorResolutionMiss(error)) throw error;
+        nodes = [];
+      }
+    } else {
+      const count = await this.count();
+      nodes = [];
+      for (let index = 0; index < count; index++) {
+        const locator = NTH_SELECTOR_PATTERN.test(this.#t)
+          ? this
+          : new Locator(this.#e, `${this.#t}:nth(${index})`, this.#n);
+        nodes.push(await locator.#r());
+      }
+    }
+    if (scope === undefined) return nodes;
+    const scoped: ElementTarget[] = [];
+    for (const node of nodes) {
+      for (const root of scope) {
+        if (root.contextId !== node.contextId || root.frameSessionId !== node.frameSessionId) continue;
         const { result, exceptionDetails } = await this.#e.cdp.send(
           "Runtime.callFunctionOn",
           {
-            objectId: definedOrThrow(group[0]).objectId,
-            functionDeclaration: `function(query,...nodes){
-        if(query.mode==='and'){const right=new Set(nodes.slice(query.left));return nodes.slice(0,query.left).flatMap((node,index)=>right.has(node)?[index]:[])}
-        return [...new Set(nodes)].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1).map(node=>nodes.indexOf(node));
+            objectId: root.objectId,
+            functionDeclaration: `function(node){
+        if(node===this)return false;
+        for(let parent=node.parentNode||node.host;parent;parent=parent.parentNode||parent.host)if(parent===this)return true;
+        return false;
       }`,
-            arguments: [
-              { value: { mode, left: indexes.filter((index) => index < left.length).length } },
-              ...group.map((node) => ({ objectId: node.objectId })),
-            ],
+            arguments: [{ objectId: node.objectId }],
             returnByValue: true,
           },
-          await this.#e.resolveSessionId(definedOrThrow(group[0]).frameSessionId),
+          await this.#e.resolveSessionId(root.frameSessionId),
         );
-        if (exceptionDetails)
-          throw Error(formatRuntimeException(exceptionDetails, `locator.${mode} evaluation failed`));
-        merged.push(...indexListOf(result.value).map((index) => definedOrThrow(group[index])));
-      }
-      return merged;
-    }
-    async all() {
-      return Array.from({ length: await this.count() }, (_, index) => this.nth(index));
-    }
-    toString() {
-      return `Locator@${this.#t}`;
-    }
-    async #a(xn: string): Promise<ElementTarget> {
-      if (this.#n)
-        throw Error(
-          `Snapshot refs already include frame identity; use page.locator(ref) instead of frame.locator(ref).`,
-        );
-      let jn = xn.match(REF_PATTERN);
-      if (!jn) throw Error(`Invalid ref format: ${xn}`);
-      let Vn = jn[1] ?? ``,
-        qn = this.#e.frameManager.resolveFrameIdForSnapshotPrefix(Vn);
-      if (!qn) throw new RefStaleError(xn);
-      let Jn = Vn ? 3 : 1;
-      for (let jn = 0; jn < Jn; jn++) {
-        jn > 0 && (await new Promise<void>((xn) => setTimeout(xn, 50 * jn)));
-        let Vn = this.#e.frameManager.getFrame(qn);
-        if (!Vn || (!Vn.isolatedContextId && (await this.#e.frameManager.ensureInjected(qn), !Vn.isolatedContextId)))
-          throw new RefStaleError(xn);
-        try {
-          let { result: jn } = await this.#e.cdp.send(
-            `Runtime.callFunctionOn`,
-            {
-              functionDeclaration: `function(refId) { return globalThis.__omowright?.deref(refId) ?? null; }`,
-              arguments: [{ value: xn }],
-              executionContextId: Vn.isolatedContextId,
-              returnByValue: !1,
-              awaitPromise: !1,
-              userGesture: !1,
-            },
-            await this.#e.resolveSessionId(Vn.sessionId),
-          );
-          if (jn.objectId)
-            return {
-              objectId: jn.objectId,
-              frameId: qn,
-              frameSessionId: Vn.sessionId,
-              contextId: Vn.isolatedContextId,
-            };
-        } catch {
-          this.#e.frameManager.invalidateContext(qn);
+        if (exceptionDetails) throw Error(formatRuntimeException(exceptionDetails, "Locator scope evaluation failed"));
+        if (result.value) {
+          scoped.push(node);
+          break;
         }
       }
-      throw new RefStaleError(xn);
     }
-    async #o(xn: { frameId: string; backendNodeId: number }): Promise<ElementTarget> {
-      let jn = this.#e.frameManager.getFrame(xn.frameId),
-        Vn = await this.#e.frameManager.ensureInjected(xn.frameId);
-      if (!jn || !Vn) throw Error(`File chooser element is no longer available`);
-      let qn = await this.#e.resolveSessionId(jn.sessionId),
-        { object: Jn } = await this.#e.cdp.send(
-          `DOM.resolveNode`,
-          { backendNodeId: xn.backendNodeId, executionContextId: Vn },
-          qn,
-        );
-      if (!Jn.objectId) throw Error(`File chooser element is no longer available`);
-      return { objectId: Jn.objectId, frameId: xn.frameId, frameSessionId: jn.sessionId, contextId: Vn };
-    }
-    async #s() {
-      let xn = await this.#u(),
-        jn = this.#e.frameManager.getFrame(xn),
-        Vn = await this.#e.frameManager.ensureInjected(xn);
-      if (!jn || !Vn) throw Error(`${this.#n?.label() ?? `Main frame`} isolated world is not ready`);
-      return { contextId: Vn, frameSessionId: jn.sessionId };
-    }
-    #c(xn: string, scope: ElementTarget[] | undefined, countOnly: true): Promise<number>;
-    #c(xn: string, scope?: ElementTarget[], countOnly?: false): Promise<ElementTarget>;
-    async #c(xn: string, scope?: ElementTarget[], countOnly = !1): Promise<unknown> {
-      let jn = await this.#u(),
-        Vn = this.#e.frameManager.getFrame(jn),
-        qn = await this.#e.frameManager.ensureInjected(jn);
-      if (!Vn || !qn) throw Error(`${this.#n?.label() ?? `Main frame`} isolated world is not ready`);
-      const scopeRoots = scope?.filter((root) => root.contextId === qn && root.frameSessionId === Vn.sessionId) ?? [];
-      if (scope && scopeRoots.length === 0) {
-        if (countOnly) return 0;
-        throw Error(`Selector "${xn}" not found`);
-      }
-      let Jn = {
-          ...this.#f(xn),
-          scoped: scope !== void 0,
-          countOnly,
-          sealedDocument: await this.#sealed(jn),
-          testIdAttribute: testIdAttributeName,
+    return scoped;
+  }
+  async #merge(left: ElementTarget[], right: ElementTarget[], mode: "and" | "or") {
+    const nodes = [...left, ...right],
+      groups = new Map<string, number[]>();
+    nodes.forEach((node, index) => {
+      const key = `${node.frameSessionId} ${node.contextId}`;
+      groups.has(key) ? definedOrThrow(groups.get(key)).push(index) : groups.set(key, [index]);
+    });
+    const merged: ElementTarget[] = [];
+    for (const indexes of groups.values()) {
+      const group = indexes.map((index) => definedOrThrow(nodes[index]));
+      const { result, exceptionDetails } = await this.#e.cdp.send(
+        "Runtime.callFunctionOn",
+        {
+          objectId: definedOrThrow(group[0]).objectId,
+          functionDeclaration: `function(query,...nodes){
+      if(query.mode==='and'){const right=new Set(nodes.slice(query.left));return nodes.slice(0,query.left).flatMap((node,index)=>right.has(node)?[index]:[])}
+      return [...new Set(nodes)].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1).map(node=>nodes.indexOf(node));
+    }`,
+          arguments: [
+            { value: { mode, left: indexes.filter((index) => index < left.length).length } },
+            ...group.map((node) => ({ objectId: node.objectId })),
+          ],
+          returnByValue: true,
         },
-        { result: Yn } = await this.#e.cdp.send(
+        await this.#e.resolveSessionId(definedOrThrow(group[0]).frameSessionId),
+      );
+      if (exceptionDetails) throw Error(formatRuntimeException(exceptionDetails, `locator.${mode} evaluation failed`));
+      merged.push(...indexListOf(result.value).map((index) => definedOrThrow(group[index])));
+    }
+    return merged;
+  }
+  async all() {
+    return Array.from({ length: await this.count() }, (_, index) => this.nth(index));
+  }
+  toString() {
+    return `Locator@${this.#t}`;
+  }
+  async #a(xn: string): Promise<ElementTarget> {
+    if (this.#n)
+      throw Error(`Snapshot refs already include frame identity; use page.locator(ref) instead of frame.locator(ref).`);
+    let jn = xn.match(REF_PATTERN);
+    if (!jn) throw Error(`Invalid ref format: ${xn}`);
+    let Vn = jn[1] ?? ``,
+      qn = this.#e.frameManager.resolveFrameIdForSnapshotPrefix(Vn);
+    if (!qn) throw new RefStaleError(xn);
+    let Jn = Vn ? 3 : 1;
+    for (let jn = 0; jn < Jn; jn++) {
+      jn > 0 && (await new Promise<void>((xn) => setTimeout(xn, 50 * jn)));
+      let Vn = this.#e.frameManager.getFrame(qn);
+      if (!Vn || (!Vn.isolatedContextId && (await this.#e.frameManager.ensureInjected(qn), !Vn.isolatedContextId)))
+        throw new RefStaleError(xn);
+      try {
+        let { result: jn } = await this.#e.cdp.send(
           `Runtime.callFunctionOn`,
           {
-            functionDeclaration: `function(query, ...scopeRoots) {
-        const textMatching = (${createTextMatching.toString()})(undefined, undefined, false, query.sealedDocument === true, query.testIdAttribute);
-        const selectorGuard = (${createSelectorGuard.toString()})(query.sealedDocument === true, query.testIdAttribute);
-        const parseTextMatcher = (raw) => {
-          if (!raw) return null;
-          if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
-            const lastSlash = raw.lastIndexOf('/');
-            return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
-          }
-          const parseLiteral = (value) => {
-            try {
-              return JSON.parse(value);
-            } catch {
-              return value;
-            }
-          };
-          if (raw.startsWith('exact:')) {
-            return { exact: parseLiteral(raw.slice(6)) };
-          }
-          return { contains: parseLiteral(raw) };
-        };
-        const matchesText = textMatching.matchesText;
-        // getByPlaceholder/AltText/Title/TestId match like Playwright: a RegExp tests the raw attribute value,
-        // "..."s is the whole case-sensitive value and "..."i a case-insensitive substring.
-        const parseAttributeMatcher = (raw) => {
-          if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
-            const lastSlash = raw.lastIndexOf('/');
-            return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
-          }
-          return { value: JSON.parse(raw.slice(0, -1)), exact: raw.endsWith('s') };
-        };
-        const matchesAttribute = (node, attribute) => {
-          const value = textMatching.attributeValue(node, attribute.name);
-          if (value === null) return false;
-          const matcher = attribute.matcher;
-          if (matcher instanceof RegExp) {
-            matcher.lastIndex = 0;
-            return matcher.test(value);
-          }
-          return matcher.exact ? value === matcher.value : value.toLowerCase().includes(matcher.value.toLowerCase());
-        };
-        const splitSteps = (selector) => selector.split(/\\s*>>\\s*/).map((step) => step.trim()).filter(Boolean);
-        const parseStep = (rawStep) => {
-          const nthMatch = rawStep.match(/^(.*):nth\\((\\d+|last)\\)$/s);
-          const rawBase = nthMatch ? (nthMatch[1] || '').trim() || '*' : rawStep;
-          const nth = nthMatch ? nthMatch[2] === 'last' ? 'last' : Number.parseInt(nthMatch[2], 10) : null;
-          const hasTextMatch = rawBase.match(/^(.*):has-text\\((.*)\\)$/s);
-          const base = hasTextMatch ? (hasTextMatch[1] || '').trim() || '*' : rawBase;
-          const hasText = hasTextMatch ? parseTextMatcher((hasTextMatch[2] || '').trim()) : null;
-          if (base.startsWith('text:')) {
-            return {
-              kind: 'text',
-              matcher: parseTextMatcher(base.slice(5)),
-              hasText,
-              nth,
-            };
-          }
-          if (base.startsWith('internal:label:')) {
-            return {
-              kind: 'label',
-              matcher: parseTextMatcher(base.slice(15)),
-              hasText,
-              nth,
-            };
-          }
-          const attributeMatch = base.match(/^internal:attr=\\[([^=\\]]+)=(.*)\\]$/s);
-          if (attributeMatch) {
-            return {
-              kind: 'attribute',
-              selector: '[' + CSS.escape(attributeMatch[1]) + ']',
-              attribute: { name: attributeMatch[1], matcher: parseAttributeMatcher(attributeMatch[2]) },
-              hasText,
-              nth,
-            };
-          }
-          return {
-            kind: 'css',
-            selector: base,
-            hasText,
-            nth,
-          };
-        };
-        const queryOpenShadowAll = (${queryOpenShadowAll.toString()});
-        const descendants = (root) => queryOpenShadowAll(root, '*');
-        const textMatches = (root, matcher) => {
-          const matches = descendants(root).filter((node) => matcher && matchesText(node, matcher));
-          // Text selectors should resolve to the innermost visible text element,
-          // not broad ancestors like <body>; click actionability depends on that.
-          return matches.filter((node) => !Array.from(node.children).some((child) => matchesText(child, matcher)) && !(node.shadowRoot && matchesText(node.shadowRoot, matcher)));
-        };
-        // Keep label selectors aligned with what a human can actually click when
-        // pages duplicate label text across hidden template controls.
-        const labelMatches = (root, matcher) => {
-          const controls = descendants(root).filter((node) => matcher && textMatching.labels(node).some((label) => textMatching.matches(label, matcher)));
-          controls.sort((a, b) => {
-            const rank = (node) => {
-              let score = 0;
-              if (node.isConnected) score += 100;
-              const style = node.ownerDocument?.defaultView?.getComputedStyle?.(node);
-              if (style && style.display !== 'none' && style.visibility !== 'hidden') {
-                score += 10;
-              }
-              const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
-              if (rect && rect.width > 0 && rect.height > 0) {
-                score += 1;
-              }
-              return score;
-            };
-            return rank(b) - rank(a);
-          });
-          return controls;
-        };
-        const queryAll = (selector, start) => {
-          const steps = splitSteps(selector);
-          let roots = start;
-          for (const rawStep of steps) {
-            const step = parseStep(rawStep);
-            const next = [];
-            const seen = new Set();
-            for (const root of roots) {
-              let matches = step.kind === 'attribute'
-                ? queryOpenShadowAll(root, step.selector).filter((node) => matchesAttribute(node, step.attribute))
-                : step.kind === 'text'
-                ? textMatches(root, step.matcher)
-                : step.kind === 'label'
-                  ? labelMatches(root, step.matcher)
-                  : (selectorGuard.assertSelectorAllowed(step.selector, document), queryOpenShadowAll(root, step.selector));
-              if (step.hasText) {
-                matches = matches.filter((node) => matchesText(node, step.hasText));
-              }
-              if (step.nth !== null) {
-                const index = step.nth === 'last' ? matches.length - 1 : step.nth;
-                matches = matches[index] ? [matches[index]] : [];
-              }
-              for (const node of matches) {
-                if (seen.has(node)) continue;
-                seen.add(node);
-                next.push(node);
-              }
-            }
-            roots = next;
-          }
-          return roots;
-        };
-        const nodes = queryAll(query.selector, query.scoped ? scopeRoots : [document]);
-        if (query.countOnly) return nodes.length;
-        const index = query.nth === 'last' ? nodes.length - 1 : query.nth;
-        return nodes[index] ?? null;
-      }`,
-            arguments: [{ value: Jn }, ...scopeRoots.map((root) => ({ objectId: root.objectId }))],
-            executionContextId: qn,
+            functionDeclaration: `function(refId) { return globalThis.__omowright?.deref(refId) ?? null; }`,
+            arguments: [{ value: xn }],
+            executionContextId: Vn.isolatedContextId,
             returnByValue: !1,
             awaitPromise: !1,
             userGesture: !1,
           },
           await this.#e.resolveSessionId(Vn.sessionId),
         );
-      if (countOnly) return Yn.value;
-      if (!Yn.objectId) throw Error(`Selector "${xn}" not found`);
-      return { objectId: Yn.objectId, frameId: jn, frameSessionId: Vn.sessionId, contextId: qn };
-    }
-    async #l(xn: string): Promise<ElementTarget> {
-      let jn = this.#p(xn),
-        Vn = await this.#d(),
-        { nth: qn, ...Jn } = jn,
-        Yn: number;
-      if (qn === `last`) {
-        Yn = 0;
-        for (let { frameId: xn } of Vn) {
-          let jn = this.#e.frameManager.getFrame(xn);
-          jn?.isolatedContextId &&
-            (Yn += await this.#m(await this.#e.resolveSessionId(jn.sessionId), jn.isolatedContextId, {
-              ...Jn,
-              sealedDocument: await this.#sealed(xn),
-            }));
-        }
-        --Yn;
-      } else Yn = qn;
-      if (Yn < 0) throw Error(`Role selector not found: ${xn}`);
-      for (let { frameId: xn } of Vn) {
-        let Vn = this.#e.frameManager.getFrame(xn);
-        if (!Vn?.isolatedContextId) continue;
-        let qn = await this.#e.resolveSessionId(Vn.sessionId),
-          sealedDocument = await this.#sealed(xn),
-          Zn = await this.#m(qn, Vn.isolatedContextId, { ...Jn, sealedDocument });
-        if (Zn <= 0) continue;
-        if (Yn >= Zn) {
-          Yn -= Zn;
-          continue;
-        }
-        let { result: Qn } = await this.#e.cdp.send(
-          `Runtime.callFunctionOn`,
-          {
-            functionDeclaration: `function(query) {
-              const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
-              const getRole = (node) => {
-                const explicit = node.getAttribute?.('role');
-                if (explicit) {
-                  return explicit.split(/\\s+/)[0] || 'generic';
-                }
-
-                const tag = String(node.tagName || '').toLowerCase();
-                if (tag === 'input') {
-                  const type = String(node.getAttribute?.('type') || '').toLowerCase();
-                  if (type === 'checkbox') return 'checkbox';
-                  if (type === 'radio') return 'radio';
-                  if (type === 'range') return 'slider';
-                  if (type === 'button' || type === 'submit' || type === 'reset') return 'button';
-                  return 'textbox';
-                }
-                if (tag === 'button') return 'button';
-                if (tag === 'a' && node.hasAttribute?.('href')) return 'link';
-                if (tag === 'select') return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
-                if (tag === 'textarea') return 'textbox';
-                if (tag === 'img') return 'img';
-                if (tag === 'option') return 'option';
-                if (tag === 'summary') return 'button';
-                return 'generic';
-              };
-
-              const isElementHiddenForAria = (${isElementHiddenForAria.toString()});
-              const ariaHiddenCache = new Map();
-              const isHidden = (node) => isElementHiddenForAria(node, ariaHiddenCache);
-          const textMatching = (${createTextMatching.toString()})(isHidden, getRole, query.includeHidden === true, query.sealedDocument === true);
-          const getAccessibleName = textMatching.accessibleName;
-
-              const getAriaBoolean = (value) => {
-                if (value === 'true') return true;
-                if (value === 'false') return false;
-                return null;
-              };
-
-              const getDisabled = (node) => {
-                if ('disabled' in node && typeof node.disabled === 'boolean') {
-                  return node.disabled;
-                }
-                let current = node;
-                while (current) {
-                  if (current.getAttribute?.('aria-disabled') === 'true') {
-                    return true;
-                  }
-                  current = current.parentElement;
-                }
-                return false;
-              };
-
-              const getChecked = (node) => {
-                const tag = String(node.tagName || '').toLowerCase();
-                if (tag === 'input') {
-                  const type = String(node.getAttribute?.('type') || '').toLowerCase();
-                  if (type === 'checkbox' || type === 'radio') {
-                    return !!node.checked;
-                  }
-                }
-                return getAriaBoolean(node.getAttribute?.('aria-checked'));
-              };
-
-              const getExpanded = (node) => getAriaBoolean(node.getAttribute?.('aria-expanded'));
-              const getPressed = (node) => getAriaBoolean(node.getAttribute?.('aria-pressed'));
-              const getSelected = (node) => {
-                const tag = String(node.tagName || '').toLowerCase();
-                if (tag === 'option') {
-                  return !!node.selected;
-                }
-                return getAriaBoolean(node.getAttribute?.('aria-selected'));
-              };
-
-              const getLevel = (node) => {
-                const ariaLevel = Number.parseInt(String(node.getAttribute?.('aria-level') || ''), 10);
-                if (!Number.isNaN(ariaLevel)) {
-                  return ariaLevel;
-                }
-                const tag = String(node.tagName || '').toLowerCase();
-                const headingMatch = tag.match(/^h([1-6])$/);
-                return headingMatch ? Number.parseInt(headingMatch[1], 10) : null;
-              };
-
-              const nameMatches = (name) => {
-                if (query.regexSource) {
-                  const re = new RegExp(query.regexSource, query.regexFlags ?? '');
-                  return re.test(name);
-                }
-                if (query.name === undefined) {
-                  return true;
-                }
-                return textMatching.matches(name, query.exact ? { exact: query.name } : { contains: query.name });
-              };
-
-              const matchesState = (node) => {
-                if (query.includeHidden !== true && isHidden(node)) {
-                  return false;
-                }
-                if (query.checked !== undefined && getChecked(node) !== query.checked) {
-                  return false;
-                }
-                if (query.disabled !== undefined && getDisabled(node) !== query.disabled) {
-                  return false;
-                }
-                if (query.expanded !== undefined && getExpanded(node) !== query.expanded) {
-                  return false;
-                }
-                if (query.level !== undefined && getLevel(node) !== query.level) {
-                  return false;
-                }
-                if (query.pressed !== undefined && getPressed(node) !== query.pressed) {
-                  return false;
-                }
-                if (query.selected !== undefined && getSelected(node) !== query.selected) {
-                  return false;
-                }
-                return true;
-              };
-
-              const matches = [];
-              for (const current of (${queryOpenShadowAll.toString()})(document, '*')) {
-                if (matchesState(current) && getRole(current) === query.role) {
-                  const name = getAccessibleName(current);
-                  if (nameMatches(name)) {
-                    matches.push(current);
-                  }
-                }
-              }
-
-              return matches[query.nth] ?? null;
-            }`,
-            arguments: [{ value: { ...jn, nth: Yn, sealedDocument } }],
-            executionContextId: Vn.isolatedContextId,
-            returnByValue: !1,
-            awaitPromise: !1,
-            userGesture: !1,
-          },
-          qn,
-        );
-        if (Qn.objectId)
+        if (jn.objectId)
           return {
-            objectId: Qn.objectId,
-            frameId: xn,
+            objectId: jn.objectId,
+            frameId: qn,
             frameSessionId: Vn.sessionId,
             contextId: Vn.isolatedContextId,
           };
+      } catch {
+        this.#e.frameManager.invalidateContext(qn);
       }
-      throw Error(`Role selector not found: ${xn}`);
     }
-    async #u() {
-      return this.#n ? await this.#n.resolveFrameId() : this.#e.frameManager.mainFrameId;
+    throw new RefStaleError(xn);
+  }
+  async #o(xn: { frameId: string; backendNodeId: number }): Promise<ElementTarget> {
+    let jn = this.#e.frameManager.getFrame(xn.frameId),
+      Vn = await this.#e.frameManager.ensureInjected(xn.frameId);
+    if (!jn || !Vn) throw Error(`File chooser element is no longer available`);
+    let qn = await this.#e.resolveSessionId(jn.sessionId),
+      { object: Jn } = await this.#e.cdp.send(
+        `DOM.resolveNode`,
+        { backendNodeId: xn.backendNodeId, executionContextId: Vn },
+        qn,
+      );
+    if (!Jn.objectId) throw Error(`File chooser element is no longer available`);
+    return { objectId: Jn.objectId, frameId: xn.frameId, frameSessionId: jn.sessionId, contextId: Vn };
+  }
+  async #s() {
+    let xn = await this.#u(),
+      jn = this.#e.frameManager.getFrame(xn),
+      Vn = await this.#e.frameManager.ensureInjected(xn);
+    if (!jn || !Vn) throw Error(`${this.#n?.label() ?? `Main frame`} isolated world is not ready`);
+    return { contextId: Vn, frameSessionId: jn.sessionId };
+  }
+  #c(xn: string, scope: ElementTarget[] | undefined, countOnly: true): Promise<number>;
+  #c(xn: string, scope?: ElementTarget[], countOnly?: false): Promise<ElementTarget>;
+  async #c(xn: string, scope?: ElementTarget[], countOnly = !1): Promise<unknown> {
+    let jn = await this.#u(),
+      Vn = this.#e.frameManager.getFrame(jn),
+      qn = await this.#e.frameManager.ensureInjected(jn);
+    if (!Vn || !qn) throw Error(`${this.#n?.label() ?? `Main frame`} isolated world is not ready`);
+    const scopeRoots = scope?.filter((root) => root.contextId === qn && root.frameSessionId === Vn.sessionId) ?? [];
+    if (scope && scopeRoots.length === 0) {
+      if (countOnly) return 0;
+      throw Error(`Selector "${xn}" not found`);
     }
-    // #379: text, label and role-name matching inside a frame hosted by a sealed owner reads the
-    // whole document as sealed, so a matcher there cannot confirm a guessed secret either.
-    async #sealed(frameId: string | null) {
-      return await isInSealedFrame(this.#e.cdp, this.#e.frameManager, frameId ?? undefined);
-    }
-    async #d(): Promise<FrameWalkEntry[]> {
-      if (this.#n) {
-        let xn = await this.#n.resolveFrameId(),
-          jn = this.#e.frameManager.getFrame(xn);
-        return jn ? [{ frameId: xn, parentFrameId: jn.parentFrameId, depth: 0 }] : [];
-      }
-      return this.#e.frameManager.collectDescendantFrames(this.#e.frameManager.mainFrameId);
-    }
-    #f(xn: string): { selector: string; nth: NthIndex } {
-      let jn = xn.match(/^(.*):nth\((\d+|last)\)$/);
-      if (!jn) return { selector: xn, nth: 0 };
-      let Vn = definedOrThrow(jn[2]);
-      return { selector: definedOrThrow(jn[1]).trim(), nth: Vn === `last` ? `last` : Number.parseInt(Vn, 10) };
-    }
-    #p(xn: string): RoleQuery {
-      let jn = xn.match(NTH_SELECTOR_PATTERN),
-        Vn = jn?.[1],
-        qn: NthIndex = Vn === `last` ? `last` : Vn ? Number.parseInt(Vn, 10) : 0,
-        Jn = jn ? xn.slice(0, jn.index) : xn,
-        Yn = Jn.match(/^role:([^[]+)/);
-      if (!Yn) throw Error(`Invalid role selector: ${xn}`);
-      let Zn: RoleQuery = { role: definedOrThrow(Yn[1]).trim(), nth: qn },
-        Qn = Jn.slice(Yn[0].length),
-        ei = /\[([a-z-]+)(\*?)=(.*?)\]/g,
-        ti: RegExpExecArray | null;
-      for (; (ti = ei.exec(Qn));) {
-        let [, xn, jn, Vn] = ti,
-          qn = xn,
-          Jn = definedOrThrow(Vn).trim();
-        if (qn === `name-regex`) {
-          Zn.regexSource = decodeURIComponent(Jn);
-          continue;
-        }
-        if (qn === `name-regex-flags`) {
-          Zn.regexFlags = decodeURIComponent(Jn);
-          continue;
-        }
-        if (qn === `name`) {
-          ((Zn.name = decodeURIComponent(Jn)), (Zn.exact = jn !== `*`));
-          continue;
-        }
-        (qn === `checked` && (Zn.checked = Jn === `true`),
-          qn === `disabled` && (Zn.disabled = Jn === `true`),
-          qn === `expanded` && (Zn.expanded = Jn === `true`),
-          qn === `include-hidden` && (Zn.includeHidden = Jn === `true`),
-          qn === `level` && (Zn.level = Number.parseInt(Jn, 10)),
-          qn === `pressed` && (Zn.pressed = Jn === `true`),
-          qn === `selected` && (Zn.selected = Jn === `true`));
-      }
-      return Zn;
-    }
-    async #m(xn: string, jn: number, Vn: Omit<RoleQuery, "nth">): Promise<number> {
-      let { result: qn, exceptionDetails: Jn } = await this.#e.cdp.send(
+    let Jn = {
+        ...this.#f(xn),
+        scoped: scope !== void 0,
+        countOnly,
+        sealedDocument: await this.#sealed(jn),
+        testIdAttribute: testIdAttributeName,
+      },
+      { result: Yn } = await this.#e.cdp.send(
         `Runtime.callFunctionOn`,
         {
-          functionDeclaration: `function(query) {
-          const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
-          const getRole = (node) => {
-            const explicit = node.getAttribute?.('role');
-            if (explicit) {
-              return explicit.split(/\\s+/)[0] || 'generic';
-            }
-
-            const tag = String(node.tagName || '').toLowerCase();
-            if (tag === 'input') {
-              const type = String(node.getAttribute?.('type') || '').toLowerCase();
-              if (type === 'checkbox') return 'checkbox';
-              if (type === 'radio') return 'radio';
-              if (type === 'range') return 'slider';
-              if (type === 'button' || type === 'submit' || type === 'reset') return 'button';
-              return 'textbox';
-            }
-            if (tag === 'button') return 'button';
-            if (tag === 'a' && node.hasAttribute?.('href')) return 'link';
-            if (tag === 'select') return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
-            if (tag === 'textarea') return 'textbox';
-            if (tag === 'img') return 'img';
-            if (tag === 'option') return 'option';
-            if (tag === 'summary') return 'button';
-            return 'generic';
+          functionDeclaration: `function(query, ...scopeRoots) {
+      const textMatching = (${createTextMatching.toString()})(undefined, undefined, false, query.sealedDocument === true, query.testIdAttribute);
+      const selectorGuard = (${createSelectorGuard.toString()})(query.sealedDocument === true, query.testIdAttribute);
+      const parseTextMatcher = (raw) => {
+        if (!raw) return null;
+        if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
+          const lastSlash = raw.lastIndexOf('/');
+          return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
+        }
+        const parseLiteral = (value) => {
+          try {
+            return JSON.parse(value);
+          } catch {
+            return value;
+          }
+        };
+        if (raw.startsWith('exact:')) {
+          return { exact: parseLiteral(raw.slice(6)) };
+        }
+        return { contains: parseLiteral(raw) };
+      };
+      const matchesText = textMatching.matchesText;
+      // getByPlaceholder/AltText/Title/TestId match like Playwright: a RegExp tests the raw attribute value,
+      // "..."s is the whole case-sensitive value and "..."i a case-insensitive substring.
+      const parseAttributeMatcher = (raw) => {
+        if (raw.startsWith('/') && raw.lastIndexOf('/') > 0) {
+          const lastSlash = raw.lastIndexOf('/');
+          return new RegExp(raw.slice(1, lastSlash), raw.slice(lastSlash + 1));
+        }
+        return { value: JSON.parse(raw.slice(0, -1)), exact: raw.endsWith('s') };
+      };
+      const matchesAttribute = (node, attribute) => {
+        const value = textMatching.attributeValue(node, attribute.name);
+        if (value === null) return false;
+        const matcher = attribute.matcher;
+        if (matcher instanceof RegExp) {
+          matcher.lastIndex = 0;
+          return matcher.test(value);
+        }
+        return matcher.exact ? value === matcher.value : value.toLowerCase().includes(matcher.value.toLowerCase());
+      };
+      const splitSteps = (selector) => selector.split(/\\s*>>\\s*/).map((step) => step.trim()).filter(Boolean);
+      const parseStep = (rawStep) => {
+        const nthMatch = rawStep.match(/^(.*):nth\\((\\d+|last)\\)$/s);
+        const rawBase = nthMatch ? (nthMatch[1] || '').trim() || '*' : rawStep;
+        const nth = nthMatch ? nthMatch[2] === 'last' ? 'last' : Number.parseInt(nthMatch[2], 10) : null;
+        const hasTextMatch = rawBase.match(/^(.*):has-text\\((.*)\\)$/s);
+        const base = hasTextMatch ? (hasTextMatch[1] || '').trim() || '*' : rawBase;
+        const hasText = hasTextMatch ? parseTextMatcher((hasTextMatch[2] || '').trim()) : null;
+        if (base.startsWith('text:')) {
+          return {
+            kind: 'text',
+            matcher: parseTextMatcher(base.slice(5)),
+            hasText,
+            nth,
           };
-
-          const isElementHiddenForAria = (${isElementHiddenForAria.toString()});
-          const ariaHiddenCache = new Map();
-          const isHidden = (node) => isElementHiddenForAria(node, ariaHiddenCache);
-          const textMatching = (${createTextMatching.toString()})(isHidden, getRole, query.includeHidden === true, query.sealedDocument === true);
-          const getAccessibleName = textMatching.accessibleName;
-
-          const getAriaBoolean = (value) => {
-            if (value === 'true') return true;
-            if (value === 'false') return false;
-            return null;
+        }
+        if (base.startsWith('internal:label:')) {
+          return {
+            kind: 'label',
+            matcher: parseTextMatcher(base.slice(15)),
+            hasText,
+            nth,
           };
-
-          const getDisabled = (node) => {
-            if ('disabled' in node && typeof node.disabled === 'boolean') {
-              return node.disabled;
-            }
-            let current = node;
-            while (current) {
-              if (current.getAttribute?.('aria-disabled') === 'true') {
-                return true;
-              }
-              current = current.parentElement;
-            }
-            return false;
+        }
+        const attributeMatch = base.match(/^internal:attr=\\[([^=\\]]+)=(.*)\\]$/s);
+        if (attributeMatch) {
+          return {
+            kind: 'attribute',
+            selector: '[' + CSS.escape(attributeMatch[1]) + ']',
+            attribute: { name: attributeMatch[1], matcher: parseAttributeMatcher(attributeMatch[2]) },
+            hasText,
+            nth,
           };
-
-          const getChecked = (node) => {
-            const tag = String(node.tagName || '').toLowerCase();
-            if (tag === 'input') {
-              const type = String(node.getAttribute?.('type') || '').toLowerCase();
-              if (type === 'checkbox' || type === 'radio') {
-                return !!node.checked;
-              }
+        }
+        return {
+          kind: 'css',
+          selector: base,
+          hasText,
+          nth,
+        };
+      };
+      const queryOpenShadowAll = (${queryOpenShadowAll.toString()});
+      const descendants = (root) => queryOpenShadowAll(root, '*');
+      const textMatches = (root, matcher) => {
+        const matches = descendants(root).filter((node) => matcher && matchesText(node, matcher));
+        // Text selectors should resolve to the innermost visible text element,
+        // not broad ancestors like <body>; click actionability depends on that.
+        return matches.filter((node) => !Array.from(node.children).some((child) => matchesText(child, matcher)) && !(node.shadowRoot && matchesText(node.shadowRoot, matcher)));
+      };
+      // Keep label selectors aligned with what a human can actually click when
+      // pages duplicate label text across hidden template controls.
+      const labelMatches = (root, matcher) => {
+        const controls = descendants(root).filter((node) => matcher && textMatching.labels(node).some((label) => textMatching.matches(label, matcher)));
+        controls.sort((a, b) => {
+          const rank = (node) => {
+            let score = 0;
+            if (node.isConnected) score += 100;
+            const style = node.ownerDocument?.defaultView?.getComputedStyle?.(node);
+            if (style && style.display !== 'none' && style.visibility !== 'hidden') {
+              score += 10;
             }
-            return getAriaBoolean(node.getAttribute?.('aria-checked'));
+            const rect = typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+            if (rect && rect.width > 0 && rect.height > 0) {
+              score += 1;
+            }
+            return score;
           };
-
-          const getExpanded = (node) => getAriaBoolean(node.getAttribute?.('aria-expanded'));
-          const getPressed = (node) => getAriaBoolean(node.getAttribute?.('aria-pressed'));
-          const getSelected = (node) => {
-            const tag = String(node.tagName || '').toLowerCase();
-            if (tag === 'option') {
-              return !!node.selected;
+          return rank(b) - rank(a);
+        });
+        return controls;
+      };
+      const queryAll = (selector, start) => {
+        const steps = splitSteps(selector);
+        let roots = start;
+        for (const rawStep of steps) {
+          const step = parseStep(rawStep);
+          const next = [];
+          const seen = new Set();
+          for (const root of roots) {
+            let matches = step.kind === 'attribute'
+              ? queryOpenShadowAll(root, step.selector).filter((node) => matchesAttribute(node, step.attribute))
+              : step.kind === 'text'
+              ? textMatches(root, step.matcher)
+              : step.kind === 'label'
+                ? labelMatches(root, step.matcher)
+                : (selectorGuard.assertSelectorAllowed(step.selector, document), queryOpenShadowAll(root, step.selector));
+            if (step.hasText) {
+              matches = matches.filter((node) => matchesText(node, step.hasText));
             }
-            return getAriaBoolean(node.getAttribute?.('aria-selected'));
-          };
-
-          const getLevel = (node) => {
-            const ariaLevel = Number.parseInt(String(node.getAttribute?.('aria-level') || ''), 10);
-            if (!Number.isNaN(ariaLevel)) {
-              return ariaLevel;
+            if (step.nth !== null) {
+              const index = step.nth === 'last' ? matches.length - 1 : step.nth;
+              matches = matches[index] ? [matches[index]] : [];
             }
-            const tag = String(node.tagName || '').toLowerCase();
-            const headingMatch = tag.match(/^h([1-6])$/);
-            return headingMatch ? Number.parseInt(headingMatch[1], 10) : null;
-          };
-
-          const nameMatches = (name) => {
-            if (query.regexSource) {
-              const re = new RegExp(query.regexSource, query.regexFlags ?? '');
-              return re.test(name);
-            }
-            if (query.name === undefined) {
-              return true;
-            }
-            return textMatching.matches(name, query.exact ? { exact: query.name } : { contains: query.name });
-          };
-
-          const matchesState = (node) => {
-            if (query.includeHidden !== true && isHidden(node)) {
-              return false;
-            }
-            if (query.checked !== undefined && getChecked(node) !== query.checked) {
-              return false;
-            }
-            if (query.disabled !== undefined && getDisabled(node) !== query.disabled) {
-              return false;
-            }
-            if (query.expanded !== undefined && getExpanded(node) !== query.expanded) {
-              return false;
-            }
-            if (query.level !== undefined && getLevel(node) !== query.level) {
-              return false;
-            }
-            if (query.pressed !== undefined && getPressed(node) !== query.pressed) {
-              return false;
-            }
-            if (query.selected !== undefined && getSelected(node) !== query.selected) {
-              return false;
-            }
-            return true;
-          };
-
-          let count = 0;
-          for (const current of (${queryOpenShadowAll.toString()})(document, '*')) {
-            if (matchesState(current) && getRole(current) === query.role) {
-              const name = getAccessibleName(current);
-              if (nameMatches(name)) {
-                count += 1;
-              }
+            for (const node of matches) {
+              if (seen.has(node)) continue;
+              seen.add(node);
+              next.push(node);
             }
           }
-
-          return count;
-        }`,
-          arguments: [{ value: Vn }],
-          executionContextId: jn,
-          returnByValue: !0,
+          roots = next;
+        }
+        return roots;
+      };
+      const nodes = queryAll(query.selector, query.scoped ? scopeRoots : [document]);
+      if (query.countOnly) return nodes.length;
+      const index = query.nth === 'last' ? nodes.length - 1 : query.nth;
+      return nodes[index] ?? null;
+    }`,
+          arguments: [{ value: Jn }, ...scopeRoots.map((root) => ({ objectId: root.objectId }))],
+          executionContextId: qn,
+          returnByValue: !1,
           awaitPromise: !1,
           userGesture: !1,
         },
-        xn,
+        await this.#e.resolveSessionId(Vn.sessionId),
       );
-      if (Jn) throw Error(Jn.text ?? `Role selector count failed`);
-      return Number(qn.value ?? 0);
-    }
-  };
-}
-type Locator = InstanceType<typeof Locator>;
-function createElementHandleClass() {
-  return class ElementHandle {
-    #e: OmOPage;
-    #t: ElementTarget;
-    constructor(xn: OmOPage, jn: ElementTarget) {
-      ((this.#e = xn), (this.#t = jn));
-    }
-    async contentFrame() {
-      let { node: xn } = await this.#e.cdp.send(
-        `DOM.describeNode`,
-        { objectId: this.#t.objectId, depth: 0 },
-        await this.#e.resolveSessionId(this.#t.frameSessionId),
+    if (countOnly) return Yn.value;
+    if (!Yn.objectId) throw Error(`Selector "${xn}" not found`);
+    return { objectId: Yn.objectId, frameId: jn, frameSessionId: Vn.sessionId, contextId: qn };
+  }
+  async #l(xn: string): Promise<ElementTarget> {
+    let jn = this.#p(xn),
+      Vn = await this.#d(),
+      { nth: qn, ...Jn } = jn,
+      Yn: number;
+    if (qn === `last`) {
+      Yn = 0;
+      for (let { frameId: xn } of Vn) {
+        let jn = this.#e.frameManager.getFrame(xn);
+        jn?.isolatedContextId &&
+          (Yn += await this.#m(await this.#e.resolveSessionId(jn.sessionId), jn.isolatedContextId, {
+            ...Jn,
+            sealedDocument: await this.#sealed(xn),
+          }));
+      }
+      --Yn;
+    } else Yn = qn;
+    if (Yn < 0) throw Error(`Role selector not found: ${xn}`);
+    for (let { frameId: xn } of Vn) {
+      let Vn = this.#e.frameManager.getFrame(xn);
+      if (!Vn?.isolatedContextId) continue;
+      let qn = await this.#e.resolveSessionId(Vn.sessionId),
+        sealedDocument = await this.#sealed(xn),
+        Zn = await this.#m(qn, Vn.isolatedContextId, { ...Jn, sealedDocument });
+      if (Zn <= 0) continue;
+      if (Yn >= Zn) {
+        Yn -= Zn;
+        continue;
+      }
+      let { result: Qn } = await this.#e.cdp.send(
+        `Runtime.callFunctionOn`,
+        {
+          functionDeclaration: `function(query) {
+            const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+            const getRole = (node) => {
+              const explicit = node.getAttribute?.('role');
+              if (explicit) {
+                return explicit.split(/\\s+/)[0] || 'generic';
+              }
+
+              const tag = String(node.tagName || '').toLowerCase();
+              if (tag === 'input') {
+                const type = String(node.getAttribute?.('type') || '').toLowerCase();
+                if (type === 'checkbox') return 'checkbox';
+                if (type === 'radio') return 'radio';
+                if (type === 'range') return 'slider';
+                if (type === 'button' || type === 'submit' || type === 'reset') return 'button';
+                return 'textbox';
+              }
+              if (tag === 'button') return 'button';
+              if (tag === 'a' && node.hasAttribute?.('href')) return 'link';
+              if (tag === 'select') return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
+              if (tag === 'textarea') return 'textbox';
+              if (tag === 'img') return 'img';
+              if (tag === 'option') return 'option';
+              if (tag === 'summary') return 'button';
+              return 'generic';
+            };
+
+            const isElementHiddenForAria = (${isElementHiddenForAria.toString()});
+            const ariaHiddenCache = new Map();
+            const isHidden = (node) => isElementHiddenForAria(node, ariaHiddenCache);
+        const textMatching = (${createTextMatching.toString()})(isHidden, getRole, query.includeHidden === true, query.sealedDocument === true);
+        const getAccessibleName = textMatching.accessibleName;
+
+            const getAriaBoolean = (value) => {
+              if (value === 'true') return true;
+              if (value === 'false') return false;
+              return null;
+            };
+
+            const getDisabled = (node) => {
+              if ('disabled' in node && typeof node.disabled === 'boolean') {
+                return node.disabled;
+              }
+              let current = node;
+              while (current) {
+                if (current.getAttribute?.('aria-disabled') === 'true') {
+                  return true;
+                }
+                current = current.parentElement;
+              }
+              return false;
+            };
+
+            const getChecked = (node) => {
+              const tag = String(node.tagName || '').toLowerCase();
+              if (tag === 'input') {
+                const type = String(node.getAttribute?.('type') || '').toLowerCase();
+                if (type === 'checkbox' || type === 'radio') {
+                  return !!node.checked;
+                }
+              }
+              return getAriaBoolean(node.getAttribute?.('aria-checked'));
+            };
+
+            const getExpanded = (node) => getAriaBoolean(node.getAttribute?.('aria-expanded'));
+            const getPressed = (node) => getAriaBoolean(node.getAttribute?.('aria-pressed'));
+            const getSelected = (node) => {
+              const tag = String(node.tagName || '').toLowerCase();
+              if (tag === 'option') {
+                return !!node.selected;
+              }
+              return getAriaBoolean(node.getAttribute?.('aria-selected'));
+            };
+
+            const getLevel = (node) => {
+              const ariaLevel = Number.parseInt(String(node.getAttribute?.('aria-level') || ''), 10);
+              if (!Number.isNaN(ariaLevel)) {
+                return ariaLevel;
+              }
+              const tag = String(node.tagName || '').toLowerCase();
+              const headingMatch = tag.match(/^h([1-6])$/);
+              return headingMatch ? Number.parseInt(headingMatch[1], 10) : null;
+            };
+
+            const nameMatches = (name) => {
+              if (query.regexSource) {
+                const re = new RegExp(query.regexSource, query.regexFlags ?? '');
+                return re.test(name);
+              }
+              if (query.name === undefined) {
+                return true;
+              }
+              return textMatching.matches(name, query.exact ? { exact: query.name } : { contains: query.name });
+            };
+
+            const matchesState = (node) => {
+              if (query.includeHidden !== true && isHidden(node)) {
+                return false;
+              }
+              if (query.checked !== undefined && getChecked(node) !== query.checked) {
+                return false;
+              }
+              if (query.disabled !== undefined && getDisabled(node) !== query.disabled) {
+                return false;
+              }
+              if (query.expanded !== undefined && getExpanded(node) !== query.expanded) {
+                return false;
+              }
+              if (query.level !== undefined && getLevel(node) !== query.level) {
+                return false;
+              }
+              if (query.pressed !== undefined && getPressed(node) !== query.pressed) {
+                return false;
+              }
+              if (query.selected !== undefined && getSelected(node) !== query.selected) {
+                return false;
+              }
+              return true;
+            };
+
+            const matches = [];
+            for (const current of (${queryOpenShadowAll.toString()})(document, '*')) {
+              if (matchesState(current) && getRole(current) === query.role) {
+                const name = getAccessibleName(current);
+                if (nameMatches(name)) {
+                  matches.push(current);
+                }
+              }
+            }
+
+            return matches[query.nth] ?? null;
+          }`,
+          arguments: [{ value: { ...jn, nth: Yn, sealedDocument } }],
+          executionContextId: Vn.isolatedContextId,
+          returnByValue: !1,
+          awaitPromise: !1,
+          userGesture: !1,
+        },
+        qn,
       );
-      if (!xn.frameId || !this.#e.frameManager.getFrame(xn.frameId)) return null;
-      let { OmOFrame: jn } = await Promise.resolve().then(() => (init_frame(), frame_exports));
-      return new jn(this.#e, xn.frameId);
+      if (Qn.objectId)
+        return {
+          objectId: Qn.objectId,
+          frameId: xn,
+          frameSessionId: Vn.sessionId,
+          contextId: Vn.isolatedContextId,
+        };
     }
-  };
-}
-type ElementHandle = InstanceType<typeof ElementHandle>;
-function createFileChooserClass() {
-  return class FileChooser {
-    page: OmOPage;
-    #e: string;
-    #t: number;
-    #n: boolean;
-    #r: Locator | null = null;
-    constructor(xn: OmOPage, jn: string, Vn: number, qn: boolean) {
-      ((this.page = xn), (this.#e = jn), (this.#t = Vn), (this.#n = qn));
+    throw Error(`Role selector not found: ${xn}`);
+  }
+  async #u() {
+    return this.#n ? await this.#n.resolveFrameId() : this.#e.frameManager.mainFrameId;
+  }
+  // #379: text, label and role-name matching inside a frame hosted by a sealed owner reads the
+  // whole document as sealed, so a matcher there cannot confirm a guessed secret either.
+  async #sealed(frameId: string | null) {
+    return await isInSealedFrame(this.#e.cdp, this.#e.frameManager, frameId ?? undefined);
+  }
+  async #d(): Promise<FrameWalkEntry[]> {
+    if (this.#n) {
+      let xn = await this.#n.resolveFrameId(),
+        jn = this.#e.frameManager.getFrame(xn);
+      return jn ? [{ frameId: xn, parentFrameId: jn.parentFrameId, depth: 0 }] : [];
     }
-    element() {
-      return ((this.#r ??= new Locator(this.page, createBackendNodeLocatorSelector(this.#e, this.#t))), this.#r);
-    }
-    isMultiple() {
-      return this.#n;
-    }
-    async setFiles(xn: string | string[] | FileInputPayload | FileInputPayload[]) {
-      await this.element().setInputFiles(xn);
-    }
-  };
-}
-type FileChooser = InstanceType<typeof FileChooser>;
-function createOmOMouseClass() {
-  return class OmOMouse {
-    context: MouseTarget;
-    modifierState: ModifierState;
-    #e = 0;
-    #t = 0;
-    #n = `none`;
-    constructor(xn: MouseTarget, jn: ModifierState) {
-      ((this.context = xn), (this.modifierState = jn));
-    }
-    async move(xn: number, jn: number, Vn: { steps?: number | undefined } = {}) {
-      let qn = this.#e,
-        Jn = this.#t,
-        Yn = Math.max(Vn.steps ?? 1, 1),
-        Zn = this.modifierState.toButtonsMask(),
-        Qn = await shouldUseDomInputFallback(this.context);
-      for (let Vn = 1; Vn <= Yn; Vn += 1) {
-        let ei = qn + (xn - qn) * (Vn / Yn),
-          ti = Jn + (jn - Jn) * (Vn / Yn);
-        if (Qn) {
-          await this.#i(`move`, { x: ei, y: ti, button: this.#n, buttons: Zn });
-          continue;
-        }
-        await this.#r(`mouseMoved`, {
-          x: ei,
-          y: ti,
-          button: this.#n,
-          buttons: Zn,
-          modifiers: this.modifierState.toModifiersMask(),
-          force: Zn > 0 ? 0.5 : 0,
-        });
+    return this.#e.frameManager.collectDescendantFrames(this.#e.frameManager.mainFrameId);
+  }
+  #f(xn: string): { selector: string; nth: NthIndex } {
+    let jn = xn.match(/^(.*):nth\((\d+|last)\)$/);
+    if (!jn) return { selector: xn, nth: 0 };
+    let Vn = definedOrThrow(jn[2]);
+    return { selector: definedOrThrow(jn[1]).trim(), nth: Vn === `last` ? `last` : Number.parseInt(Vn, 10) };
+  }
+  #p(xn: string): RoleQuery {
+    let jn = xn.match(NTH_SELECTOR_PATTERN),
+      Vn = jn?.[1],
+      qn: NthIndex = Vn === `last` ? `last` : Vn ? Number.parseInt(Vn, 10) : 0,
+      Jn = jn ? xn.slice(0, jn.index) : xn,
+      Yn = Jn.match(/^role:([^[]+)/);
+    if (!Yn) throw Error(`Invalid role selector: ${xn}`);
+    let Zn: RoleQuery = { role: definedOrThrow(Yn[1]).trim(), nth: qn },
+      Qn = Jn.slice(Yn[0].length),
+      ei = /\[([a-z-]+)(\*?)=(.*?)\]/g,
+      ti: RegExpExecArray | null;
+    for (; (ti = ei.exec(Qn));) {
+      let [, xn, jn, Vn] = ti,
+        qn = xn,
+        Jn = definedOrThrow(Vn).trim();
+      if (qn === `name-regex`) {
+        Zn.regexSource = decodeURIComponent(Jn);
+        continue;
       }
-      ((this.#e = xn), (this.#t = jn));
-    }
-    async down(xn: MouseButtonOptions = {}) {
-      let jn = xn.button ?? `left`,
-        Vn = xn.clickCount ?? 1;
-      if (((this.#n = jn), this.modifierState.mouseDown(jn), await shouldUseDomInputFallback(this.context))) {
-        await this.#i(`down`, {
-          x: this.#e,
-          y: this.#t,
-          button: jn,
-          buttons: this.modifierState.toButtonsMask(),
-          clickCount: Vn,
-        });
-        return;
+      if (qn === `name-regex-flags`) {
+        Zn.regexFlags = decodeURIComponent(Jn);
+        continue;
       }
-      await this.#r(`mousePressed`, {
-        button: jn,
-        buttons: this.modifierState.toButtonsMask(),
-        clickCount: Vn,
-        modifiers: this.modifierState.toModifiersMask(),
-        force: this.modifierState.toButtonsMask() > 0 ? 0.5 : 0,
-      });
-    }
-    async up(xn: MouseButtonOptions = {}) {
-      let jn = xn.button ?? `left`,
-        Vn = xn.clickCount ?? 1;
-      if (((this.#n = `none`), this.modifierState.mouseUp(jn), await shouldUseDomInputFallback(this.context))) {
-        await this.#i(`up`, {
-          x: this.#e,
-          y: this.#t,
-          button: jn,
-          buttons: this.modifierState.toButtonsMask(),
-          clickCount: Vn,
-        });
-        return;
+      if (qn === `name`) {
+        ((Zn.name = decodeURIComponent(Jn)), (Zn.exact = jn !== `*`));
+        continue;
       }
-      await this.#r(`mouseReleased`, {
-        button: jn,
-        buttons: this.modifierState.toButtonsMask(),
-        clickCount: Vn,
-        modifiers: this.modifierState.toModifiersMask(),
-      });
+      (qn === `checked` && (Zn.checked = Jn === `true`),
+        qn === `disabled` && (Zn.disabled = Jn === `true`),
+        qn === `expanded` && (Zn.expanded = Jn === `true`),
+        qn === `include-hidden` && (Zn.includeHidden = Jn === `true`),
+        qn === `level` && (Zn.level = Number.parseInt(Jn, 10)),
+        qn === `pressed` && (Zn.pressed = Jn === `true`),
+        qn === `selected` && (Zn.selected = Jn === `true`));
     }
-    async click(xn: number, jn: number, Vn: MouseClickOptions = {}) {
-      let qn = Vn.button ?? `left`,
-        Jn = Vn.clickCount ?? 1,
-        Yn = Vn.delay ?? 0;
-      (await this.move(xn, jn, { steps: Vn.steps }), await this.context.prepareForPotentialFileChooser?.());
-      for (let xn = 1; xn <= Jn; xn += 1)
-        (await this.down({ button: qn, clickCount: xn }),
-          Yn > 0 && (await sleep$12(Yn)),
-          await this.up({ button: qn, clickCount: xn }),
-          Yn > 0 && xn < Jn && (await sleep$12(Yn)));
-    }
-    async dblclick(xn: number, jn: number, Vn: Omit<MouseClickOptions, "clickCount"> = {}) {
-      await this.click(xn, jn, {
-        button: Vn.button ?? `left`,
-        clickCount: 2,
-        delay: Vn.delay ?? 0,
-        steps: Vn.steps,
-      });
-    }
-    async wheel(xn: number, jn: number) {
-      if (await shouldUseDomInputFallback(this.context)) {
-        await this.#i(`wheel`, { x: this.#e, y: this.#t, deltaX: xn, deltaY: jn });
-        return;
-      }
-      await this.#r(`mouseWheel`, { deltaX: xn, deltaY: jn, modifiers: this.modifierState.toModifiersMask() });
-    }
-    async #r(xn: string, jn: MouseDispatch) {
-      await this.context._sendToTarget(`Input.dispatchMouseEvent`, {
-        type: xn,
-        x: Math.floor(jn.x ?? this.#e),
-        y: Math.floor(jn.y ?? this.#t),
-        button: jn.button,
-        buttons: jn.buttons,
-        clickCount: jn.clickCount,
-        deltaX: jn.deltaX,
-        deltaY: jn.deltaY,
-        force: jn.force,
-        modifiers: jn.modifiers ?? this.modifierState.toModifiersMask(),
-      });
-    }
-    async #i(xn: string, jn: Omit<DomMouseEvent, "eventType">) {
-      await this.context.evaluate(
-        (xn: DomMouseEvent) => {
-          let { eventType: jn, x: Vn, y: qn, button: Jn, buttons: Yn, clickCount: Zn, deltaX: Qn, deltaY: ei } = xn,
-            ti =
-              document.elementFromPoint(Vn, qn) ??
-              document.scrollingElement ??
-              document.documentElement ??
-              document.body,
-            ni = Jn === `right` ? 2 : +(Jn === `middle`);
-          if (jn === `wheel`) {
-            (ti.dispatchEvent(
-              new WheelEvent(`wheel`, {
-                clientX: Vn,
-                clientY: qn,
-                deltaX: Qn ?? 0,
-                deltaY: ei ?? 0,
-                bubbles: !0,
-                cancelable: !0,
-                composed: !0,
-              }),
-            ),
-              window.scrollBy(Qn ?? 0, ei ?? 0));
-            return;
+    return Zn;
+  }
+  async #m(xn: string, jn: number, Vn: Omit<RoleQuery, "nth">): Promise<number> {
+    let { result: qn, exceptionDetails: Jn } = await this.#e.cdp.send(
+      `Runtime.callFunctionOn`,
+      {
+        functionDeclaration: `function(query) {
+        const normalizeText = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+        const getRole = (node) => {
+          const explicit = node.getAttribute?.('role');
+          if (explicit) {
+            return explicit.split(/\\s+/)[0] || 'generic';
           }
-          let ri = jn === `move` ? `mousemove` : jn === `down` ? `mousedown` : `mouseup`;
+
+          const tag = String(node.tagName || '').toLowerCase();
+          if (tag === 'input') {
+            const type = String(node.getAttribute?.('type') || '').toLowerCase();
+            if (type === 'checkbox') return 'checkbox';
+            if (type === 'radio') return 'radio';
+            if (type === 'range') return 'slider';
+            if (type === 'button' || type === 'submit' || type === 'reset') return 'button';
+            return 'textbox';
+          }
+          if (tag === 'button') return 'button';
+          if (tag === 'a' && node.hasAttribute?.('href')) return 'link';
+          if (tag === 'select') return node.multiple || node.size > 1 ? 'listbox' : 'combobox';
+          if (tag === 'textarea') return 'textbox';
+          if (tag === 'img') return 'img';
+          if (tag === 'option') return 'option';
+          if (tag === 'summary') return 'button';
+          return 'generic';
+        };
+
+        const isElementHiddenForAria = (${isElementHiddenForAria.toString()});
+        const ariaHiddenCache = new Map();
+        const isHidden = (node) => isElementHiddenForAria(node, ariaHiddenCache);
+        const textMatching = (${createTextMatching.toString()})(isHidden, getRole, query.includeHidden === true, query.sealedDocument === true);
+        const getAccessibleName = textMatching.accessibleName;
+
+        const getAriaBoolean = (value) => {
+          if (value === 'true') return true;
+          if (value === 'false') return false;
+          return null;
+        };
+
+        const getDisabled = (node) => {
+          if ('disabled' in node && typeof node.disabled === 'boolean') {
+            return node.disabled;
+          }
+          let current = node;
+          while (current) {
+            if (current.getAttribute?.('aria-disabled') === 'true') {
+              return true;
+            }
+            current = current.parentElement;
+          }
+          return false;
+        };
+
+        const getChecked = (node) => {
+          const tag = String(node.tagName || '').toLowerCase();
+          if (tag === 'input') {
+            const type = String(node.getAttribute?.('type') || '').toLowerCase();
+            if (type === 'checkbox' || type === 'radio') {
+              return !!node.checked;
+            }
+          }
+          return getAriaBoolean(node.getAttribute?.('aria-checked'));
+        };
+
+        const getExpanded = (node) => getAriaBoolean(node.getAttribute?.('aria-expanded'));
+        const getPressed = (node) => getAriaBoolean(node.getAttribute?.('aria-pressed'));
+        const getSelected = (node) => {
+          const tag = String(node.tagName || '').toLowerCase();
+          if (tag === 'option') {
+            return !!node.selected;
+          }
+          return getAriaBoolean(node.getAttribute?.('aria-selected'));
+        };
+
+        const getLevel = (node) => {
+          const ariaLevel = Number.parseInt(String(node.getAttribute?.('aria-level') || ''), 10);
+          if (!Number.isNaN(ariaLevel)) {
+            return ariaLevel;
+          }
+          const tag = String(node.tagName || '').toLowerCase();
+          const headingMatch = tag.match(/^h([1-6])$/);
+          return headingMatch ? Number.parseInt(headingMatch[1], 10) : null;
+        };
+
+        const nameMatches = (name) => {
+          if (query.regexSource) {
+            const re = new RegExp(query.regexSource, query.regexFlags ?? '');
+            return re.test(name);
+          }
+          if (query.name === undefined) {
+            return true;
+          }
+          return textMatching.matches(name, query.exact ? { exact: query.name } : { contains: query.name });
+        };
+
+        const matchesState = (node) => {
+          if (query.includeHidden !== true && isHidden(node)) {
+            return false;
+          }
+          if (query.checked !== undefined && getChecked(node) !== query.checked) {
+            return false;
+          }
+          if (query.disabled !== undefined && getDisabled(node) !== query.disabled) {
+            return false;
+          }
+          if (query.expanded !== undefined && getExpanded(node) !== query.expanded) {
+            return false;
+          }
+          if (query.level !== undefined && getLevel(node) !== query.level) {
+            return false;
+          }
+          if (query.pressed !== undefined && getPressed(node) !== query.pressed) {
+            return false;
+          }
+          if (query.selected !== undefined && getSelected(node) !== query.selected) {
+            return false;
+          }
+          return true;
+        };
+
+        let count = 0;
+        for (const current of (${queryOpenShadowAll.toString()})(document, '*')) {
+          if (matchesState(current) && getRole(current) === query.role) {
+            const name = getAccessibleName(current);
+            if (nameMatches(name)) {
+              count += 1;
+            }
+          }
+        }
+
+        return count;
+      }`,
+        arguments: [{ value: Vn }],
+        executionContextId: jn,
+        returnByValue: !0,
+        awaitPromise: !1,
+        userGesture: !1,
+      },
+      xn,
+    );
+    if (Jn) throw Error(Jn.text ?? `Role selector count failed`);
+    return Number(qn.value ?? 0);
+  }
+}
+class ElementHandle {
+  #e: OmOPage;
+  #t: ElementTarget;
+  constructor(xn: OmOPage, jn: ElementTarget) {
+    ((this.#e = xn), (this.#t = jn));
+  }
+  async contentFrame() {
+    let { node: xn } = await this.#e.cdp.send(
+      `DOM.describeNode`,
+      { objectId: this.#t.objectId, depth: 0 },
+      await this.#e.resolveSessionId(this.#t.frameSessionId),
+    );
+    if (!xn.frameId || !this.#e.frameManager.getFrame(xn.frameId)) return null;
+    let { OmOFrame: jn } = await Promise.resolve().then(() => (init_frame(), frame_exports));
+    return new jn(this.#e, xn.frameId);
+  }
+}
+class FileChooser {
+  page: OmOPage;
+  #e: string;
+  #t: number;
+  #n: boolean;
+  #r: Locator | null = null;
+  constructor(xn: OmOPage, jn: string, Vn: number, qn: boolean) {
+    ((this.page = xn), (this.#e = jn), (this.#t = Vn), (this.#n = qn));
+  }
+  element() {
+    return ((this.#r ??= new Locator(this.page, createBackendNodeLocatorSelector(this.#e, this.#t))), this.#r);
+  }
+  isMultiple() {
+    return this.#n;
+  }
+  async setFiles(xn: string | string[] | FileInputPayload | FileInputPayload[]) {
+    await this.element().setInputFiles(xn);
+  }
+}
+class OmOMouse {
+  context: MouseTarget;
+  modifierState: ModifierState;
+  #e = 0;
+  #t = 0;
+  #n = `none`;
+  constructor(xn: MouseTarget, jn: ModifierState) {
+    ((this.context = xn), (this.modifierState = jn));
+  }
+  async move(xn: number, jn: number, Vn: { steps?: number | undefined } = {}) {
+    let qn = this.#e,
+      Jn = this.#t,
+      Yn = Math.max(Vn.steps ?? 1, 1),
+      Zn = this.modifierState.toButtonsMask(),
+      Qn = await shouldUseDomInputFallback(this.context);
+    for (let Vn = 1; Vn <= Yn; Vn += 1) {
+      let ei = qn + (xn - qn) * (Vn / Yn),
+        ti = Jn + (jn - Jn) * (Vn / Yn);
+      if (Qn) {
+        await this.#i(`move`, { x: ei, y: ti, button: this.#n, buttons: Zn });
+        continue;
+      }
+      await this.#r(`mouseMoved`, {
+        x: ei,
+        y: ti,
+        button: this.#n,
+        buttons: Zn,
+        modifiers: this.modifierState.toModifiersMask(),
+        force: Zn > 0 ? 0.5 : 0,
+      });
+    }
+    ((this.#e = xn), (this.#t = jn));
+  }
+  async down(xn: MouseButtonOptions = {}) {
+    let jn = xn.button ?? `left`,
+      Vn = xn.clickCount ?? 1;
+    if (((this.#n = jn), this.modifierState.mouseDown(jn), await shouldUseDomInputFallback(this.context))) {
+      await this.#i(`down`, {
+        x: this.#e,
+        y: this.#t,
+        button: jn,
+        buttons: this.modifierState.toButtonsMask(),
+        clickCount: Vn,
+      });
+      return;
+    }
+    await this.#r(`mousePressed`, {
+      button: jn,
+      buttons: this.modifierState.toButtonsMask(),
+      clickCount: Vn,
+      modifiers: this.modifierState.toModifiersMask(),
+      force: this.modifierState.toButtonsMask() > 0 ? 0.5 : 0,
+    });
+  }
+  async up(xn: MouseButtonOptions = {}) {
+    let jn = xn.button ?? `left`,
+      Vn = xn.clickCount ?? 1;
+    if (((this.#n = `none`), this.modifierState.mouseUp(jn), await shouldUseDomInputFallback(this.context))) {
+      await this.#i(`up`, {
+        x: this.#e,
+        y: this.#t,
+        button: jn,
+        buttons: this.modifierState.toButtonsMask(),
+        clickCount: Vn,
+      });
+      return;
+    }
+    await this.#r(`mouseReleased`, {
+      button: jn,
+      buttons: this.modifierState.toButtonsMask(),
+      clickCount: Vn,
+      modifiers: this.modifierState.toModifiersMask(),
+    });
+  }
+  async click(xn: number, jn: number, Vn: MouseClickOptions = {}) {
+    let qn = Vn.button ?? `left`,
+      Jn = Vn.clickCount ?? 1,
+      Yn = Vn.delay ?? 0;
+    (await this.move(xn, jn, { steps: Vn.steps }), await this.context.prepareForPotentialFileChooser?.());
+    for (let xn = 1; xn <= Jn; xn += 1)
+      (await this.down({ button: qn, clickCount: xn }),
+        Yn > 0 && (await sleep$12(Yn)),
+        await this.up({ button: qn, clickCount: xn }),
+        Yn > 0 && xn < Jn && (await sleep$12(Yn)));
+  }
+  async dblclick(xn: number, jn: number, Vn: Omit<MouseClickOptions, "clickCount"> = {}) {
+    await this.click(xn, jn, {
+      button: Vn.button ?? `left`,
+      clickCount: 2,
+      delay: Vn.delay ?? 0,
+      steps: Vn.steps,
+    });
+  }
+  async wheel(xn: number, jn: number) {
+    if (await shouldUseDomInputFallback(this.context)) {
+      await this.#i(`wheel`, { x: this.#e, y: this.#t, deltaX: xn, deltaY: jn });
+      return;
+    }
+    await this.#r(`mouseWheel`, { deltaX: xn, deltaY: jn, modifiers: this.modifierState.toModifiersMask() });
+  }
+  async #r(xn: string, jn: MouseDispatch) {
+    await this.context._sendToTarget(`Input.dispatchMouseEvent`, {
+      type: xn,
+      x: Math.floor(jn.x ?? this.#e),
+      y: Math.floor(jn.y ?? this.#t),
+      button: jn.button,
+      buttons: jn.buttons,
+      clickCount: jn.clickCount,
+      deltaX: jn.deltaX,
+      deltaY: jn.deltaY,
+      force: jn.force,
+      modifiers: jn.modifiers ?? this.modifierState.toModifiersMask(),
+    });
+  }
+  async #i(xn: string, jn: Omit<DomMouseEvent, "eventType">) {
+    await this.context.evaluate(
+      (xn: DomMouseEvent) => {
+        let { eventType: jn, x: Vn, y: qn, button: Jn, buttons: Yn, clickCount: Zn, deltaX: Qn, deltaY: ei } = xn,
+          ti =
+            document.elementFromPoint(Vn, qn) ?? document.scrollingElement ?? document.documentElement ?? document.body,
+          ni = Jn === `right` ? 2 : +(Jn === `middle`);
+        if (jn === `wheel`) {
           (ti.dispatchEvent(
-            new MouseEvent(ri, {
+            new WheelEvent(`wheel`, {
               clientX: Vn,
               clientY: qn,
-              button: ni,
-              buttons: Yn ?? 0,
-              detail: Zn ?? 0,
+              deltaX: Qn ?? 0,
+              deltaY: ei ?? 0,
               bubbles: !0,
               cancelable: !0,
               composed: !0,
-              view: window,
             }),
           ),
-            jn === `up` &&
-              (ti.dispatchEvent(
-                new MouseEvent(`click`, {
+            window.scrollBy(Qn ?? 0, ei ?? 0));
+          return;
+        }
+        let ri = jn === `move` ? `mousemove` : jn === `down` ? `mousedown` : `mouseup`;
+        (ti.dispatchEvent(
+          new MouseEvent(ri, {
+            clientX: Vn,
+            clientY: qn,
+            button: ni,
+            buttons: Yn ?? 0,
+            detail: Zn ?? 0,
+            bubbles: !0,
+            cancelable: !0,
+            composed: !0,
+            view: window,
+          }),
+        ),
+          jn === `up` &&
+            (ti.dispatchEvent(
+              new MouseEvent(`click`, {
+                clientX: Vn,
+                clientY: qn,
+                button: ni,
+                buttons: Yn ?? 0,
+                detail: Zn ?? 1,
+                bubbles: !0,
+                cancelable: !0,
+                composed: !0,
+                view: window,
+              }),
+            ),
+            (Zn ?? 0) === 2 &&
+              ti.dispatchEvent(
+                new MouseEvent(`dblclick`, {
                   clientX: Vn,
                   clientY: qn,
                   button: ni,
                   buttons: Yn ?? 0,
-                  detail: Zn ?? 1,
+                  detail: 2,
                   bubbles: !0,
                   cancelable: !0,
                   composed: !0,
                   view: window,
                 }),
-              ),
-              (Zn ?? 0) === 2 &&
-                ti.dispatchEvent(
-                  new MouseEvent(`dblclick`, {
-                    clientX: Vn,
-                    clientY: qn,
-                    button: ni,
-                    buttons: Yn ?? 0,
-                    detail: 2,
-                    bubbles: !0,
-                    cancelable: !0,
-                    composed: !0,
-                    view: window,
-                  }),
-                )));
-        },
-        { eventType: xn, ...jn },
-      );
-    }
-  };
+              )));
+      },
+      { eventType: xn, ...jn },
+    );
+  }
 }
-type OmOMouse = InstanceType<typeof OmOMouse>;
 var REF_PATTERN: RegExp,
   REF_SELECTOR_ALIAS_PATTERN: RegExp,
   BACKEND_NODE_SELECTOR_PREFIX: string,
@@ -5874,8 +5790,6 @@ var REF_PATTERN: RegExp,
   NTH_SELECTOR_PATTERN: RegExp,
   isRef: (selector: string) => boolean,
   isRoleSelector: (selector: string) => boolean,
-  Locator: ReturnType<typeof createLocatorClass>,
-  ElementHandle: ReturnType<typeof createElementHandleClass>,
   init_locator = __esmMin(() => {
     (init_utils$13(),
       init_errors$3(),
@@ -5890,17 +5804,13 @@ var REF_PATTERN: RegExp,
       (LOCATOR_WAIT_STATES = [`attached`, `detached`, `visible`, `hidden`]),
       (NTH_SELECTOR_PATTERN = /:nth\((\d+|last)\)$/),
       (isRef = (xn: string) => /^(f\d+)?e\d+$/.test(xn)),
-      (isRoleSelector = (xn: string) => xn.startsWith(`role:`)),
-      (Locator = createLocatorClass()),
-      (ElementHandle = createElementHandleClass()));
+      (isRoleSelector = (xn: string) => xn.startsWith(`role:`)));
   }),
-  FileChooser: ReturnType<typeof createFileChooserClass>,
   init_file_chooser = __esmMin(() => {
-    (init_locator(), (FileChooser = createFileChooserClass()));
+    init_locator();
   }),
-  OmOMouse: ReturnType<typeof createOmOMouseClass>,
   init_mouse = __esmMin(() => {
-    (init_utils$13(), init_keyboard(), (OmOMouse = createOmOMouseClass()));
+    (init_utils$13(), init_keyboard());
   }),
   PASSWORD_MANAGER_EXTENSION_ID: string,
   PASSWORD_MANAGER_EXTENSION_ORIGIN: string,
@@ -6213,277 +6123,263 @@ async function ensureDirForFile(xn: string) {
 async function readProcessStderr(xn: EncoderProcess) {
   return xn.stderr;
 }
-function createFfmpegVideoRecorderClass() {
-  return class FfmpegVideoRecorder {
-    #e: number;
-    #t: EncoderProcess;
-    #n = 0;
-    #r = !1;
-    #i: CapturedFrame | null = null;
-    #a: Promise<void> = Promise.resolve();
-    #o = 0;
-    #s: Buffer[] = [];
-    #failure: unknown = null;
-    constructor(xn: string, jn: ViewportSize, Vn: number, qn: string) {
-      this.#e = Vn;
-      let Jn =
-        qn === `mp4`
-          ? [`-c:v`, `libx264`, `-movflags`, `+faststart`]
-          : [
-              `-c:v`,
-              `libvpx`,
-              `-qmin`,
-              `0`,
-              `-qmax`,
-              `50`,
-              `-crf`,
-              `8`,
-              `-deadline`,
-              `realtime`,
-              `-speed`,
-              `8`,
-              `-b:v`,
-              `1M`,
-            ];
-      this.#t = spawnCommand(
-        [
-          `ffmpeg`,
-          `-loglevel`,
-          `error`,
-          `-f`,
-          `image2pipe`,
-          `-avioflags`,
-          `direct`,
-          `-fpsprobesize`,
-          `0`,
-          `-probesize`,
-          `32`,
-          `-analyzeduration`,
-          `0`,
-          `-c:v`,
-          `mjpeg`,
-          `-i`,
-          `pipe:0`,
-          `-y`,
-          `-an`,
-          `-r`,
-          String(Vn),
-          ...Jn,
-          `-threads`,
-          `1`,
-          `-vf`,
-          `scale=${jn.width}:${jn.height}:force_original_aspect_ratio=decrease,pad=${jn.width}:${jn.height}:(ow-iw)/2:(oh-ih)/2:gray`,
-          `-pix_fmt`,
-          `yuv420p`,
-          xn,
-        ],
-        { stdio: [`pipe`, `ignore`, `pipe`] },
-      );
+class FfmpegVideoRecorder {
+  #e: number;
+  #t: EncoderProcess;
+  #n = 0;
+  #r = !1;
+  #i: CapturedFrame | null = null;
+  #a: Promise<void> = Promise.resolve();
+  #o = 0;
+  #s: Buffer[] = [];
+  #failure: unknown = null;
+  constructor(xn: string, jn: ViewportSize, Vn: number, qn: string) {
+    this.#e = Vn;
+    let Jn =
+      qn === `mp4`
+        ? [`-c:v`, `libx264`, `-movflags`, `+faststart`]
+        : [
+            `-c:v`,
+            `libvpx`,
+            `-qmin`,
+            `0`,
+            `-qmax`,
+            `50`,
+            `-crf`,
+            `8`,
+            `-deadline`,
+            `realtime`,
+            `-speed`,
+            `8`,
+            `-b:v`,
+            `1M`,
+          ];
+    this.#t = spawnCommand(
+      [
+        `ffmpeg`,
+        `-loglevel`,
+        `error`,
+        `-f`,
+        `image2pipe`,
+        `-avioflags`,
+        `direct`,
+        `-fpsprobesize`,
+        `0`,
+        `-probesize`,
+        `32`,
+        `-analyzeduration`,
+        `0`,
+        `-c:v`,
+        `mjpeg`,
+        `-i`,
+        `pipe:0`,
+        `-y`,
+        `-an`,
+        `-r`,
+        String(Vn),
+        ...Jn,
+        `-threads`,
+        `1`,
+        `-vf`,
+        `scale=${jn.width}:${jn.height}:force_original_aspect_ratio=decrease,pad=${jn.width}:${jn.height}:(ow-iw)/2:(oh-ih)/2:gray`,
+        `-pix_fmt`,
+        `yuv420p`,
+        xn,
+      ],
+      { stdio: [`pipe`, `ignore`, `pipe`] },
+    );
+  }
+  async ready() {
+    await this.#t.ready;
+    if (this.#t.error) {
+      await this.dispose();
+      throw new VideoRecordingError(this.#t.error.message, { cause: this.#t.error });
     }
-    async ready() {
-      await this.#t.ready;
-      if (this.#t.error) {
-        await this.dispose();
-        throw new VideoRecordingError(this.#t.error.message, { cause: this.#t.error });
+  }
+  async dispose() {
+    await disposeProcess(this.#t);
+  }
+  writeFrame(xn: Buffer, jn: number) {
+    if (this.#r || this.#failure) return;
+    this.#n ||= jn;
+    let Vn = Math.floor((jn - this.#n) * this.#e);
+    if (this.#i) {
+      let xn = Vn - this.#i.frameNumber;
+      for (let jn = 0; jn < xn; jn += 1) this.#s.push(this.#i.buffer);
+      this.#a = this.#a
+        .then(() => this.#c())
+        .catch(async (error) => {
+          this.#failure ??= error;
+          await this.dispose();
+        });
+    }
+    ((this.#i = { buffer: xn, frameNumber: Vn, timestamp: jn }), (this.#o = Date.now()));
+  }
+  async stop(xn?: Buffer) {
+    try {
+      if (this.#r) return;
+      if (this.#failure) throw this.#failure;
+      if (!this.#i) {
+        if (!xn) throw Error(`Video recorder did not capture any frames.`);
+        this.writeFrame(xn, Date.now() / 1e3);
       }
-    }
-    async dispose() {
-      await disposeProcess(this.#t);
-    }
-    writeFrame(xn: Buffer, jn: number) {
-      if (this.#r || this.#failure) return;
-      this.#n ||= jn;
-      let Vn = Math.floor((jn - this.#n) * this.#e);
-      if (this.#i) {
-        let xn = Vn - this.#i.frameNumber;
-        for (let jn = 0; jn < xn; jn += 1) this.#s.push(this.#i.buffer);
-        this.#a = this.#a
-          .then(() => this.#c())
-          .catch(async (error) => {
-            this.#failure ??= error;
-            await this.dispose();
-          });
-      }
-      ((this.#i = { buffer: xn, frameNumber: Vn, timestamp: jn }), (this.#o = Date.now()));
-    }
-    async stop(xn?: Buffer) {
-      try {
-        if (this.#r) return;
-        if (this.#failure) throw this.#failure;
-        if (!this.#i) {
-          if (!xn) throw Error(`Video recorder did not capture any frames.`);
-          this.writeFrame(xn, Date.now() / 1e3);
-        }
-        let jn = this.#i;
-        if (!jn) throw Error(`Video recorder did not capture any frames.`);
-        let Vn = Math.max((Date.now() - this.#o) / 1e3, 1);
-        if (
-          (this.writeFrame(Buffer.from([]), jn.timestamp + Vn),
-          (this.#r = !0),
-          await withCurrentReplAbort(async () => await this.#a),
-          this.#failure)
-        )
-          throw this.#failure;
-        if (!this.#t.stdin) throw Error(`ffmpeg stdin is unavailable.`);
-        let qn = this.#t.stdin;
-        await withCurrentReplAbort(async () => await endProcessInput(qn));
-        let Jn = await withCurrentReplAbort(async () => await waitForExitCode(this.#t, ENCODER_EXIT_TIMEOUT_MS));
-        if (Jn !== 0) {
-          let xn = await readProcessStderr(this.#t);
-          throw Error(xn.trim() || `ffmpeg exited with code ${Jn}`);
-        }
-      } catch (error) {
-        throw new VideoRecordingError(errorMessageOf(error), { cause: error });
-      } finally {
-        await this.dispose();
-      }
-    }
-    async #c() {
+      let jn = this.#i;
+      if (!jn) throw Error(`Video recorder did not capture any frames.`);
+      let Vn = Math.max((Date.now() - this.#o) / 1e3, 1);
+      if (
+        (this.writeFrame(Buffer.from([]), jn.timestamp + Vn),
+        (this.#r = !0),
+        await withCurrentReplAbort(async () => await this.#a),
+        this.#failure)
+      )
+        throw this.#failure;
       if (!this.#t.stdin) throw Error(`ffmpeg stdin is unavailable.`);
-      let xn = this.#t.stdin;
-      for (; this.#s.length > 0;) {
-        let jn = this.#s.shift();
-        if (!(!jn || jn.length === 0))
-          try {
-            await withCurrentReplAbort(async () => await writeProcessChunk(xn, jn));
-          } catch (xn) {
-            let jn = (await readProcessStderr(this.#t)).trim();
-            throw Error(
-              jn.length > 0
-                ? `ffmpeg rejected video frame input: ${jn}`
-                : xn instanceof Error
-                  ? xn.message
-                  : String(xn),
-            );
-          }
+      let qn = this.#t.stdin;
+      await withCurrentReplAbort(async () => await endProcessInput(qn));
+      let Jn = await withCurrentReplAbort(async () => await waitForExitCode(this.#t, ENCODER_EXIT_TIMEOUT_MS));
+      if (Jn !== 0) {
+        let xn = await readProcessStderr(this.#t);
+        throw Error(xn.trim() || `ffmpeg exited with code ${Jn}`);
       }
+    } catch (error) {
+      throw new VideoRecordingError(errorMessageOf(error), { cause: error });
+    } finally {
+      await this.dispose();
     }
-  };
-}
-type FfmpegVideoRecorder = InstanceType<typeof FfmpegVideoRecorder>;
-function createOmOVideoClass() {
-  return class OmOVideo {
-    #e: OmOPage;
-    #t: ActiveRecording | null = null;
-    #n: string | null = null;
-    constructor(xn: OmOPage) {
-      this.#e = xn;
-    }
-    async start(xn: VideoStartOptions = {}) {
-      return await withCurrentReplAbort(async () => {
-        if (this.#t) throw Error(`Video recording is already active.`);
-        let jn = await this.#e.resolveSessionId(),
-          Vn =
-            this.#e.viewportSize() ?? (await this.#e.refreshViewportSize().catch(() => null)) ?? AI_TAB_STABLE_VIEWPORT,
-          qn = inferVideoFormat(xn),
-          Jn = xn.size ?? defaultVideoSize(Vn),
-          Yn = await this.#e.browser.ensurePath(xn.path ?? `video-${Date.now()}.${qn}`, `write`, `page.video.start`),
-          Zn = xn.quality ?? DEFAULT_VIDEO_JPEG_QUALITY,
-          Qn = xn.framerate ?? DEFAULT_VIDEO_FRAMERATE;
-        await ensureDirForFile(Yn);
-        let ei = new FfmpegVideoRecorder(Yn, Jn, Qn, qn);
-        await ei.ready();
-        let si: SensitiveBlankHold;
+  }
+  async #c() {
+    if (!this.#t.stdin) throw Error(`ffmpeg stdin is unavailable.`);
+    let xn = this.#t.stdin;
+    for (; this.#s.length > 0;) {
+      let jn = this.#s.shift();
+      if (!(!jn || jn.length === 0))
         try {
-          si = await holdSensitiveBlanking((expression) => this.#e.evaluate(expression));
+          await withCurrentReplAbort(async () => await writeProcessChunk(xn, jn));
         } catch (xn) {
-          throw (await ei.dispose(), xn);
-        }
-        let { promise: ti, resolve: ni } = Promise.withResolvers<VideoCompletion>(),
-          ii = this.#e.cdp.on(`Page.screencastFrame`, (xn, Vn) => {
-            if (Vn.sessionId !== jn) return;
-            si.refresh();
-            let qn = Buffer.from(xn.data, `base64`),
-              Jn = xn.metadata?.timestamp ?? Date.now() / 1e3;
-            (ei.writeFrame(qn, Jn),
-              this.#e.cdp.send(`Page.screencastFrameAck`, { sessionId: xn.sessionId }, jn).catch(() => {}));
-          });
-        ((this.#t = {
-          completion: ti,
-          format: qn,
-          outputPath: Yn,
-          pendingCopies: new Set<string>(),
-          recorder: ei,
-          rejectCompletion: (error) => ni({ error }),
-          resolveCompletion: ni,
-          sessionId: jn,
-          sensitiveBlank: si,
-          unsubscribe: ii,
-        }),
-          (this.#n = Yn));
-        try {
-          await this.#e.cdp.send(
-            `Page.startScreencast`,
-            { everyNthFrame: 1, format: `jpeg`, maxHeight: Jn.height, maxWidth: Jn.width, quality: Zn },
-            jn,
-          );
-        } catch (xn) {
-          throw (
-            ii(), (this.#t = null), (this.#n = null), await si.release(), await ei.dispose(), ni({ error: xn }), xn
+          let jn = (await readProcessStderr(this.#t)).trim();
+          throw Error(
+            jn.length > 0 ? `ffmpeg rejected video frame input: ${jn}` : xn instanceof Error ? xn.message : String(xn),
           );
         }
-      });
     }
-    async stop(xn: { path?: string } = {}) {
-      return await withCurrentReplAbort(async () => {
-        let jn = this.#t;
-        if (!jn) throw Error(`Video recording has not been started.`);
-        ((this.#t = null),
-          jn.unsubscribe(),
-          await this.#e.cdp.send(`Page.stopScreencast`, void 0, jn.sessionId).catch(() => {}));
-        try {
-          let Vn = await this.#e
-              .screenshot({ type: `jpeg` })
-              .catch(() => void 0)
-              .finally(() => jn.sensitiveBlank.release()),
-            qn = xn.path ? await this.#e.browser.ensurePath(xn.path, `write`, `page.video.stop`) : jn.outputPath;
-          (await jn.recorder.stop(Vn),
-            qn !== jn.outputPath && (await ensureDirForFile(qn), await fs$16.copyFile(jn.outputPath, qn)),
-            (this.#n = qn));
-          for (let xn of jn.pendingCopies) {
-            let jn = await this.#e.browser.ensurePath(xn, `write`, `page.video.saveAs`);
-            jn !== qn && (await ensureDirForFile(jn), await fs$16.copyFile(qn, jn));
-          }
-          jn.resolveCompletion({ path: qn });
-        } catch (xn) {
-          throw ((this.#n = null), jn.rejectCompletion(xn), xn);
-        }
-      });
-    }
-    async path() {
-      if (this.#t) return this.#t.outputPath;
-      if (this.#n) return this.#n;
-      throw Error(`Video recording has not been started.`);
-    }
-    async saveAs(xn: string) {
-      return await withCurrentReplAbort(async () => {
-        let jn = await this.#e.browser.ensurePath(xn, `write`, `page.video.saveAs`);
-        if (this.#t) {
-          this.#t.pendingCopies.add(xn);
-          let result = await this.#t.completion;
-          if (result.error) throw result.error;
-          return;
-        }
-        if (!this.#n) throw Error(`Video recording has not been started.`);
-        (await ensureDirForFile(jn), await fs$16.copyFile(this.#n, jn));
-      });
-    }
-    async delete() {
-      return await withCurrentReplAbort(async () => {
-        if ((this.#t && (await this.stop()), !this.#n)) throw Error(`Video recording has not been started.`);
-        let xn = this.#n;
-        ((this.#n = null), await fs$16.unlink(xn).catch(() => {}));
-      });
-    }
-  };
+  }
 }
-type OmOVideo = InstanceType<typeof OmOVideo>;
+class OmOVideo {
+  #e: OmOPage;
+  #t: ActiveRecording | null = null;
+  #n: string | null = null;
+  constructor(xn: OmOPage) {
+    this.#e = xn;
+  }
+  async start(xn: VideoStartOptions = {}) {
+    return await withCurrentReplAbort(async () => {
+      if (this.#t) throw Error(`Video recording is already active.`);
+      let jn = await this.#e.resolveSessionId(),
+        Vn =
+          this.#e.viewportSize() ?? (await this.#e.refreshViewportSize().catch(() => null)) ?? AI_TAB_STABLE_VIEWPORT,
+        qn = inferVideoFormat(xn),
+        Jn = xn.size ?? defaultVideoSize(Vn),
+        Yn = await this.#e.browser.ensurePath(xn.path ?? `video-${Date.now()}.${qn}`, `write`, `page.video.start`),
+        Zn = xn.quality ?? DEFAULT_VIDEO_JPEG_QUALITY,
+        Qn = xn.framerate ?? DEFAULT_VIDEO_FRAMERATE;
+      await ensureDirForFile(Yn);
+      let ei = new FfmpegVideoRecorder(Yn, Jn, Qn, qn);
+      await ei.ready();
+      let si: SensitiveBlankHold;
+      try {
+        si = await holdSensitiveBlanking((expression) => this.#e.evaluate(expression));
+      } catch (xn) {
+        throw (await ei.dispose(), xn);
+      }
+      let { promise: ti, resolve: ni } = Promise.withResolvers<VideoCompletion>(),
+        ii = this.#e.cdp.on(`Page.screencastFrame`, (xn, Vn) => {
+          if (Vn.sessionId !== jn) return;
+          si.refresh();
+          let qn = Buffer.from(xn.data, `base64`),
+            Jn = xn.metadata?.timestamp ?? Date.now() / 1e3;
+          (ei.writeFrame(qn, Jn),
+            this.#e.cdp.send(`Page.screencastFrameAck`, { sessionId: xn.sessionId }, jn).catch(() => {}));
+        });
+      ((this.#t = {
+        completion: ti,
+        format: qn,
+        outputPath: Yn,
+        pendingCopies: new Set<string>(),
+        recorder: ei,
+        rejectCompletion: (error) => ni({ error }),
+        resolveCompletion: ni,
+        sessionId: jn,
+        sensitiveBlank: si,
+        unsubscribe: ii,
+      }),
+        (this.#n = Yn));
+      try {
+        await this.#e.cdp.send(
+          `Page.startScreencast`,
+          { everyNthFrame: 1, format: `jpeg`, maxHeight: Jn.height, maxWidth: Jn.width, quality: Zn },
+          jn,
+        );
+      } catch (xn) {
+        throw (ii(), (this.#t = null), (this.#n = null), await si.release(), await ei.dispose(), ni({ error: xn }), xn);
+      }
+    });
+  }
+  async stop(xn: { path?: string } = {}) {
+    return await withCurrentReplAbort(async () => {
+      let jn = this.#t;
+      if (!jn) throw Error(`Video recording has not been started.`);
+      ((this.#t = null),
+        jn.unsubscribe(),
+        await this.#e.cdp.send(`Page.stopScreencast`, void 0, jn.sessionId).catch(() => {}));
+      try {
+        let Vn = await this.#e
+            .screenshot({ type: `jpeg` })
+            .catch(() => void 0)
+            .finally(() => jn.sensitiveBlank.release()),
+          qn = xn.path ? await this.#e.browser.ensurePath(xn.path, `write`, `page.video.stop`) : jn.outputPath;
+        (await jn.recorder.stop(Vn),
+          qn !== jn.outputPath && (await ensureDirForFile(qn), await fs$16.copyFile(jn.outputPath, qn)),
+          (this.#n = qn));
+        for (let xn of jn.pendingCopies) {
+          let jn = await this.#e.browser.ensurePath(xn, `write`, `page.video.saveAs`);
+          jn !== qn && (await ensureDirForFile(jn), await fs$16.copyFile(qn, jn));
+        }
+        jn.resolveCompletion({ path: qn });
+      } catch (xn) {
+        throw ((this.#n = null), jn.rejectCompletion(xn), xn);
+      }
+    });
+  }
+  async path() {
+    if (this.#t) return this.#t.outputPath;
+    if (this.#n) return this.#n;
+    throw Error(`Video recording has not been started.`);
+  }
+  async saveAs(xn: string) {
+    return await withCurrentReplAbort(async () => {
+      let jn = await this.#e.browser.ensurePath(xn, `write`, `page.video.saveAs`);
+      if (this.#t) {
+        this.#t.pendingCopies.add(xn);
+        let result = await this.#t.completion;
+        if (result.error) throw result.error;
+        return;
+      }
+      if (!this.#n) throw Error(`Video recording has not been started.`);
+      (await ensureDirForFile(jn), await fs$16.copyFile(this.#n, jn));
+    });
+  }
+  async delete() {
+    return await withCurrentReplAbort(async () => {
+      if ((this.#t && (await this.stop()), !this.#n)) throw Error(`Video recording has not been started.`);
+      let xn = this.#n;
+      ((this.#n = null), await fs$16.unlink(xn).catch(() => {}));
+    });
+  }
+}
 var DEFAULT_VIDEO_FORMAT: string,
   DEFAULT_VIDEO_FRAMERATE: number,
   DEFAULT_VIDEO_JPEG_QUALITY: number,
   DEFAULT_VIDEO_MAX_EDGE: number,
-  FfmpegVideoRecorder: ReturnType<typeof createFfmpegVideoRecorderClass>,
-  OmOVideo: ReturnType<typeof createOmOVideoClass>,
   init_video: () => void = __esmMin(() => {
     (init_context(),
       init_process(),
@@ -6491,9 +6387,7 @@ var DEFAULT_VIDEO_FORMAT: string,
       (DEFAULT_VIDEO_FORMAT = `webm`),
       (DEFAULT_VIDEO_FRAMERATE = 25),
       (DEFAULT_VIDEO_JPEG_QUALITY = 90),
-      (DEFAULT_VIDEO_MAX_EDGE = 800),
-      (FfmpegVideoRecorder = createFfmpegVideoRecorderClass()),
-      (OmOVideo = createOmOVideoClass()));
+      (DEFAULT_VIDEO_MAX_EDGE = 800));
   });
 export interface EvaluateOptions {
   userGesture?: boolean;
@@ -6674,1125 +6568,1111 @@ export interface WaitForSelectorOptions {
 type PageEventHandler = (payload: never) => unknown;
 type PageRouteArgs = Parameters<typeof pageRoute> extends [unknown, ...infer Rest] ? Rest : never;
 type PageUnrouteArgs = Parameters<typeof pageUnroute> extends [unknown, ...infer Rest] ? Rest : never;
-function createOmOPageClass() {
-  return class OmOPage {
-    #networkCount = 0;
-    #networkOff: ReturnType<typeof subscribePageNetworkEvents> | null = null;
-    #closeRequested = !1;
-    cdp: CoreCdpTransport;
-    frameManager: PageFrameManager;
-    targetId: string;
-    modifierState: ModifierState;
-    mouse: OmOMouse;
-    keyboard: OmOKeyboard;
-    events = new Emittery<unknown>();
-    browser: PageHost;
-    #e = new Map<string, WeakMap<PageEventHandler, () => void>>();
-    #t: PageConsole | null = null;
-    #n: string;
-    #r = ``;
-    #i: ViewportSize | null = null;
-    #a: Array<() => void> = [];
-    #o: OmOVideo | null = null;
-    #s = !1;
-    #c = 0;
-    #runtimeListeners = 0;
-    #runtimeEpoch = 0;
-    #runtimeReady: Promise<unknown> = Promise.resolve();
-    declare context?: () => unknown;
-    declare popupMetadata?: Readonly<{ url: string; windowName: string }>;
-    declare addInitScript: typeof addInitScript;
-    declare exposeFunction: typeof exposeFunction;
-    declare exposeBinding: typeof exposeBinding;
-    declare setExtraHTTPHeaders: typeof setExtraHTTPHeaders;
-    declare setViewportSize: typeof setViewportSize;
-    declare emulateMedia: typeof emulateMedia;
-    declare route: (...args: PageRouteArgs) => ReturnType<typeof pageRoute>;
-    declare unroute: (...args: PageUnrouteArgs) => ReturnType<typeof pageUnroute>;
-    declare unrouteAll: () => ReturnType<typeof pageUnrouteAll>;
-    declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    declare getByTestId: (testId: string | RegExp) => Locator;
-    declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
-    constructor(xn: CoreCdpTransport, jn: PageFrameManager, Vn: string, qn: string, Jn: PageHost) {
-      ((this.cdp = xn),
-        (this.frameManager = jn),
-        (this.targetId = Vn),
-        (this.modifierState = new ModifierState()),
-        (this.mouse = new OmOMouse(this, this.modifierState)),
-        (this.keyboard = new OmOKeyboard(this, this.modifierState)),
-        (this.browser = Jn),
-        (this.#n = qn),
-        (this.#r = this.frameManager.getFrame(this.frameManager.mainFrameId)?.url ?? ``),
-        this.#l());
-    }
-    #l() {
-      this.#networkCount > 0 && (this.#networkOff = subscribePageNetworkEvents(this));
-      this.#a.push(subscribeConsoleEvents(this), subscribePageErrors(this));
-      let xn = new Set<string>(),
-        jn = (xn: unknown) => {
-          replPrint(`[error] page event listener threw: ${xn instanceof Error ? xn.message : xn}`);
-        };
-      (this.#u(`Page.frameNavigated`, (xn) => {
-        xn.frame.parentId || (this.#r = xn.frame.url);
+class OmOPage {
+  #networkCount = 0;
+  #networkOff: ReturnType<typeof subscribePageNetworkEvents> | null = null;
+  #closeRequested = !1;
+  cdp: CoreCdpTransport;
+  frameManager: PageFrameManager;
+  targetId: string;
+  modifierState: ModifierState;
+  mouse: OmOMouse;
+  keyboard: OmOKeyboard;
+  events = new Emittery<unknown>();
+  browser: PageHost;
+  #e = new Map<string, WeakMap<PageEventHandler, () => void>>();
+  #t: PageConsole | null = null;
+  #n: string;
+  #r = ``;
+  #i: ViewportSize | null = null;
+  #a: Array<() => void> = [];
+  #o: OmOVideo | null = null;
+  #s = !1;
+  #c = 0;
+  #runtimeListeners = 0;
+  #runtimeEpoch = 0;
+  #runtimeReady: Promise<unknown> = Promise.resolve();
+  declare context?: () => unknown;
+  declare popupMetadata?: Readonly<{ url: string; windowName: string }>;
+  declare addInitScript: typeof addInitScript;
+  declare exposeFunction: typeof exposeFunction;
+  declare exposeBinding: typeof exposeBinding;
+  declare setExtraHTTPHeaders: typeof setExtraHTTPHeaders;
+  declare setViewportSize: typeof setViewportSize;
+  declare emulateMedia: typeof emulateMedia;
+  declare route: (...args: PageRouteArgs) => ReturnType<typeof pageRoute>;
+  declare unroute: (...args: PageUnrouteArgs) => ReturnType<typeof pageUnroute>;
+  declare unrouteAll: () => ReturnType<typeof pageUnrouteAll>;
+  declare getByAltText: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByPlaceholder: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  declare getByTestId: (testId: string | RegExp) => Locator;
+  declare getByTitle: (text: string | RegExp, options?: AttributeLocatorOptions) => Locator;
+  constructor(xn: CoreCdpTransport, jn: PageFrameManager, Vn: string, qn: string, Jn: PageHost) {
+    ((this.cdp = xn),
+      (this.frameManager = jn),
+      (this.targetId = Vn),
+      (this.modifierState = new ModifierState()),
+      (this.mouse = new OmOMouse(this, this.modifierState)),
+      (this.keyboard = new OmOKeyboard(this, this.modifierState)),
+      (this.browser = Jn),
+      (this.#n = qn),
+      (this.#r = this.frameManager.getFrame(this.frameManager.mainFrameId)?.url ?? ``),
+      this.#l());
+  }
+  #l() {
+    this.#networkCount > 0 && (this.#networkOff = subscribePageNetworkEvents(this));
+    this.#a.push(subscribeConsoleEvents(this), subscribePageErrors(this));
+    let xn = new Set<string>(),
+      jn = (xn: unknown) => {
+        replPrint(`[error] page event listener threw: ${xn instanceof Error ? xn.message : xn}`);
+      };
+    (this.#u(`Page.frameNavigated`, (xn) => {
+      xn.frame.parentId || (this.#r = xn.frame.url);
+    }),
+      this.#u(`Page.loadEventFired`, () => {
+        this.events.emit(`load`).catch(jn);
       }),
-        this.#u(`Page.loadEventFired`, () => {
-          this.events.emit(`load`).catch(jn);
-        }),
-        this.#u(`Page.domContentEventFired`, () => {
-          this.events.emit(`domcontentloaded`).catch(jn);
-        }),
-        this.#a.push(
-          this.cdp.on(`Page.javascriptDialogOpening`, (xn, Vn) => {
-            if (Vn.sessionId === this.#n)
-              return this.events
-                .emit(
-                  `dialog`,
-                  Vn.dialog ??
-                    new Dialog(xn, (dialogAction) =>
-                      this.cdp.send(`Page.handleJavaScriptDialog`, dialogAction, this.#n),
-                    ),
-                )
-                .catch(jn);
-          }),
-        ),
-        this.#a.push(
-          this.cdp.on(`Page.fileChooserOpened`, (xn, Vn) => {
-            !Vn.sessionId ||
-              !xn.backendNodeId ||
-              this.events
-                .emit(`filechooser`, new FileChooser(this, xn.frameId, xn.backendNodeId, xn.mode === `selectMultiple`))
-                .catch(jn);
-          }),
-        ),
-        this.#u(`Page.frameAttached`, (xn) => {
-          this.events.emit(`frameattached`, { frameId: xn.frameId, parentFrameId: xn.parentFrameId }).catch(jn);
-        }),
-        this.#u(`Page.frameDetached`, (xn) => {
-          this.events.emit(`framedetached`, { frameId: xn.frameId }).catch(jn);
-        }),
-        this.#u(`Page.frameNavigated`, (xn) => {
-          this.events
-            .emit(`framenavigated`, { frameId: xn.frame.id, url: xn.frame.url, name: xn.frame.name ?? `` })
-            .catch(jn);
-        }));
-      let Vn = (Vn: CdpEventPayload<"Page.downloadWillBegin">) => {
-        xn.has(Vn.guid) ||
-          (this.frameManager.getFrame(Vn.frameId) &&
-            (xn.add(Vn.guid),
-            this.events
-              .emit(
-                `download`,
-                new OmODownload(this, {
-                  guid: Vn.guid,
-                  startedAfterMs: Date.now(),
-                  suggestedFilename: Vn.suggestedFilename,
-                  url: Vn.url,
-                }),
-              )
-              .catch(jn)));
-      };
-      (this.#a.push(this.cdp.on(`Browser.downloadWillBegin`, (xn) => Vn(xn))),
-        this.#u(`Page.downloadWillBegin`, (xn) => {
-          Vn(xn);
-        }),
-        this.#a.push(
-          this.cdp.on(`Page.windowOpen`, (xn, Vn) => {
-            !Vn.sessionId ||
-              !this.frameManager.hasSession(Vn.sessionId) ||
-              !this.events.listenerCount(`popup`) ||
-              this.browser
-                .resolvePopup(xn)
-                .then((xn) => xn && this.events.emit(`popup`, xn))
-                .catch((xn) => this.events.emit(`popupError`, xn).catch(jn));
-          }),
-        ),
-        this.#u(`Inspector.targetCrashed`, () => {
-          this.events.emit(`crash`).catch(jn);
-        }),
-        this.#a.push(
-          this.cdp.on(`Target.targetDestroyed`, (xn) => {
-            xn.targetId === this.targetId && this.dispose().catch(jn);
-          }),
-          this.cdp.on(`Target.detachedFromTarget`, (xn) => {
-            xn.targetId === this.targetId &&
-              this.cdp
-                .send(`Target.getTargetInfo`, { targetId: this.targetId })
-                .then(
-                  () => {},
-                  () => this.dispose(),
-                )
-                .catch(jn);
-          }),
-        ),
-        (this.frameManager.onSessionInitialized = (xn) => {
-          (this.#c > 0 && this.#p(!0, [xn]), this.#runtimeListeners > 0 && this.#setRuntimeCapture(!0, [xn]));
-        }));
-    }
-    #u<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>) => void) {
+      this.#u(`Page.domContentEventFired`, () => {
+        this.events.emit(`domcontentloaded`).catch(jn);
+      }),
       this.#a.push(
-        this.cdp.on(xn, (xn, Vn) => {
-          Vn.sessionId === this.#n && jn(xn);
+        this.cdp.on(`Page.javascriptDialogOpening`, (xn, Vn) => {
+          if (Vn.sessionId === this.#n)
+            return this.events
+              .emit(
+                `dialog`,
+                Vn.dialog ??
+                  new Dialog(xn, (dialogAction) => this.cdp.send(`Page.handleJavaScriptDialog`, dialogAction, this.#n)),
+              )
+              .catch(jn);
         }),
-      );
-    }
-    on<K extends keyof PageEventMap>(xn: K, jn: (payload: PageEventMap[K]) => unknown): () => void;
-    on(xn: string, jn: (payload: unknown) => unknown): () => void;
-    on(xn: string, jn: (payload: unknown) => unknown): () => void {
-      assertPageEvent(xn);
-      let Vn = this.#e.get(xn) ?? new WeakMap<PageEventHandler, () => void>(),
-        qn = this.events.on(xn, ({ data: xn }) => jn(xn)),
-        active = true,
-        isNetwork = xn === `request` || xn === `response`;
-      if (isNetwork && this.#networkCount++ === 0) this.#networkOff = subscribePageNetworkEvents(this);
-      xn === `filechooser` && this.#m();
-      RUNTIME_PAGE_EVENTS.has(xn) && this.#addRuntimeListener();
-      const off = () => {
-        if (!active) return;
-        active = false;
-        qn();
-        Vn.get(jn) === off && Vn.delete(jn);
-        if (isNetwork && --this.#networkCount === 0) {
-          this.#networkOff?.();
-          this.#networkOff = null;
-        }
-        xn === `filechooser` && this.#h();
-        RUNTIME_PAGE_EVENTS.has(xn) && this.#removeRuntimeListener();
-      };
-      Vn.set(jn, off);
-      this.#e.set(xn, Vn);
-      return off;
-    }
-    off<K extends keyof PageEventMap>(xn: K, jn: (payload: PageEventMap[K]) => unknown): void;
-    off(xn: string, jn: (payload: unknown) => unknown): void;
-    off(xn: string, jn: (payload: unknown) => unknown) {
-      assertPageEvent(xn);
-      this.#e.get(xn)?.get(jn)?.();
-    }
-    waitForResponse(match: Parameters<typeof networkPredicate>[0], options: { timeout?: number } = {}) {
-      return this.waitForEvent(`response`, { ...options, predicate: networkPredicate(match) });
-    }
-    waitForRequest(match: Parameters<typeof networkPredicate>[0], options: { timeout?: number } = {}) {
-      return this.waitForEvent(`request`, { ...options, predicate: networkPredicate(match) });
-    }
-    waitForEvent<K extends keyof PageEventMap>(
-      xn: K,
-      jn?: WaitForEventOptions<PageEventMap[K]> | ((payload: PageEventMap[K]) => unknown),
-    ): Promise<PageEventMap[K]>;
-    waitForEvent(xn: string, jn?: WaitForEventOptions<unknown> | ((payload: unknown) => unknown)): Promise<unknown>;
-    async waitForEvent(
-      xn: string,
-      jn: WaitForEventOptions<unknown> | ((payload: unknown) => unknown) = {},
-    ): Promise<unknown> {
-      if (typeof jn === `function`) jn = { predicate: jn };
-      assertPageEvent(xn);
-      let Vn = jn.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
-      if (xn === `download`) {
-        let qn = Date.now();
-        return await new Promise((Jn, Yn) => {
-          let Zn = !1,
-            Qn = () => {
-              (ri(), clearTimeout(ni));
-            },
-            ei = (xn: () => void) => {
-              Zn || ((Zn = !0), Qn(), xn());
-            },
-            ti = (xn: unknown) => {
-              (async () => {
-                try {
-                  if (jn.predicate && !(await jn.predicate(xn))) return;
-                  ei(() => Jn(xn));
-                } catch (xn) {
-                  ei(() => Yn(xn instanceof Error ? xn : Error(String(xn))));
-                }
-              })();
-            },
-            ni = setTimeout(() => {
-              ei(() => Yn(Error(`Timed out waiting for page event "${String(xn)}"`)));
-            }, Vn),
-            ri = this.on(`download`, ti);
-          this.cdp
-            .send(`OmO.waitForDownload`, { startedAfterMs: qn, timeoutMs: Vn }, void 0, {
-              extensionBridge: this.browser.extensionBridgeRoute,
-            })
-            .then((xn) => {
-              ti(
-                new OmODownload(this, {
-                  guid: String(xn.downloadId),
-                  sourcePath: xn.absolutePath,
-                  startedAfterMs: qn,
-                  suggestedFilename: path.basename(xn.absolutePath),
-                  url: this.url(),
-                }),
-              );
-            })
-            .catch(() => {});
-        });
+      ),
+      this.#a.push(
+        this.cdp.on(`Page.fileChooserOpened`, (xn, Vn) => {
+          !Vn.sessionId ||
+            !xn.backendNodeId ||
+            this.events
+              .emit(`filechooser`, new FileChooser(this, xn.frameId, xn.backendNodeId, xn.mode === `selectMultiple`))
+              .catch(jn);
+        }),
+      ),
+      this.#u(`Page.frameAttached`, (xn) => {
+        this.events.emit(`frameattached`, { frameId: xn.frameId, parentFrameId: xn.parentFrameId }).catch(jn);
+      }),
+      this.#u(`Page.frameDetached`, (xn) => {
+        this.events.emit(`framedetached`, { frameId: xn.frameId }).catch(jn);
+      }),
+      this.#u(`Page.frameNavigated`, (xn) => {
+        this.events
+          .emit(`framenavigated`, { frameId: xn.frame.id, url: xn.frame.url, name: xn.frame.name ?? `` })
+          .catch(jn);
+      }));
+    let Vn = (Vn: CdpEventPayload<"Page.downloadWillBegin">) => {
+      xn.has(Vn.guid) ||
+        (this.frameManager.getFrame(Vn.frameId) &&
+          (xn.add(Vn.guid),
+          this.events
+            .emit(
+              `download`,
+              new OmODownload(this, {
+                guid: Vn.guid,
+                startedAfterMs: Date.now(),
+                suggestedFilename: Vn.suggestedFilename,
+                url: Vn.url,
+              }),
+            )
+            .catch(jn)));
+    };
+    (this.#a.push(this.cdp.on(`Browser.downloadWillBegin`, (xn) => Vn(xn))),
+      this.#u(`Page.downloadWillBegin`, (xn) => {
+        Vn(xn);
+      }),
+      this.#a.push(
+        this.cdp.on(`Page.windowOpen`, (xn, Vn) => {
+          !Vn.sessionId ||
+            !this.frameManager.hasSession(Vn.sessionId) ||
+            !this.events.listenerCount(`popup`) ||
+            this.browser
+              .resolvePopup(xn)
+              .then((xn) => xn && this.events.emit(`popup`, xn))
+              .catch((xn) => this.events.emit(`popupError`, xn).catch(jn));
+        }),
+      ),
+      this.#u(`Inspector.targetCrashed`, () => {
+        this.events.emit(`crash`).catch(jn);
+      }),
+      this.#a.push(
+        this.cdp.on(`Target.targetDestroyed`, (xn) => {
+          xn.targetId === this.targetId && this.dispose().catch(jn);
+        }),
+        this.cdp.on(`Target.detachedFromTarget`, (xn) => {
+          xn.targetId === this.targetId &&
+            this.cdp
+              .send(`Target.getTargetInfo`, { targetId: this.targetId })
+              .then(
+                () => {},
+                () => this.dispose(),
+              )
+              .catch(jn);
+        }),
+      ),
+      (this.frameManager.onSessionInitialized = (xn) => {
+        (this.#c > 0 && this.#p(!0, [xn]), this.#runtimeListeners > 0 && this.#setRuntimeCapture(!0, [xn]));
+      }));
+  }
+  #u<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>) => void) {
+    this.#a.push(
+      this.cdp.on(xn, (xn, Vn) => {
+        Vn.sessionId === this.#n && jn(xn);
+      }),
+    );
+  }
+  on<K extends keyof PageEventMap>(xn: K, jn: (payload: PageEventMap[K]) => unknown): () => void;
+  on(xn: string, jn: (payload: unknown) => unknown): () => void;
+  on(xn: string, jn: (payload: unknown) => unknown): () => void {
+    assertPageEvent(xn);
+    let Vn = this.#e.get(xn) ?? new WeakMap<PageEventHandler, () => void>(),
+      qn = this.events.on(xn, ({ data: xn }) => jn(xn)),
+      active = true,
+      isNetwork = xn === `request` || xn === `response`;
+    if (isNetwork && this.#networkCount++ === 0) this.#networkOff = subscribePageNetworkEvents(this);
+    xn === `filechooser` && this.#m();
+    RUNTIME_PAGE_EVENTS.has(xn) && this.#addRuntimeListener();
+    const off = () => {
+      if (!active) return;
+      active = false;
+      qn();
+      Vn.get(jn) === off && Vn.delete(jn);
+      if (isNetwork && --this.#networkCount === 0) {
+        this.#networkOff?.();
+        this.#networkOff = null;
       }
-      return await new Promise((qn, Jn) => {
-        let Yn = !1,
-          Zn: ReturnType<typeof setTimeout> | null = null,
-          ri = () => {},
+      xn === `filechooser` && this.#h();
+      RUNTIME_PAGE_EVENTS.has(xn) && this.#removeRuntimeListener();
+    };
+    Vn.set(jn, off);
+    this.#e.set(xn, Vn);
+    return off;
+  }
+  off<K extends keyof PageEventMap>(xn: K, jn: (payload: PageEventMap[K]) => unknown): void;
+  off(xn: string, jn: (payload: unknown) => unknown): void;
+  off(xn: string, jn: (payload: unknown) => unknown) {
+    assertPageEvent(xn);
+    this.#e.get(xn)?.get(jn)?.();
+  }
+  waitForResponse(match: Parameters<typeof networkPredicate>[0], options: { timeout?: number } = {}) {
+    return this.waitForEvent(`response`, { ...options, predicate: networkPredicate(match) });
+  }
+  waitForRequest(match: Parameters<typeof networkPredicate>[0], options: { timeout?: number } = {}) {
+    return this.waitForEvent(`request`, { ...options, predicate: networkPredicate(match) });
+  }
+  waitForEvent<K extends keyof PageEventMap>(
+    xn: K,
+    jn?: WaitForEventOptions<PageEventMap[K]> | ((payload: PageEventMap[K]) => unknown),
+  ): Promise<PageEventMap[K]>;
+  waitForEvent(xn: string, jn?: WaitForEventOptions<unknown> | ((payload: unknown) => unknown)): Promise<unknown>;
+  async waitForEvent(
+    xn: string,
+    jn: WaitForEventOptions<unknown> | ((payload: unknown) => unknown) = {},
+  ): Promise<unknown> {
+    if (typeof jn === `function`) jn = { predicate: jn };
+    assertPageEvent(xn);
+    let Vn = jn.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
+    if (xn === `download`) {
+      let qn = Date.now();
+      return await new Promise((Jn, Yn) => {
+        let Zn = !1,
           Qn = () => {
-            (ni(), ri(), clearTimeout(ti), Zn && clearTimeout(Zn));
+            (ri(), clearTimeout(ni));
           },
           ei = (xn: () => void) => {
-            Yn || ((Yn = !0), Qn(), xn());
+            Zn || ((Zn = !0), Qn(), xn());
           },
-          ti = setTimeout(() => {
-            ei(() => Jn(Error(`Timed out waiting for page event "${String(xn)}"`)));
-          }, Vn);
-        xn === `filechooser` &&
-          Vn > FILECHOOSER_OOPIF_FALLBACK_MS &&
-          (Zn = setTimeout(() => {
-            Yn ||
-              this.#g().then((xn) => {
-                xn && !Yn && ei(() => qn(xn));
-              });
-          }, FILECHOOSER_OOPIF_FALLBACK_MS));
-        let ni = this.on(xn, (xn) => {
-          (async () => {
-            try {
-              if (jn.predicate && !(await jn.predicate(xn))) return;
-              ei(() => qn(xn));
-            } catch (xn) {
-              ei(() => Jn(xn instanceof Error ? xn : Error(String(xn))));
-            }
-          })();
-        });
-        xn === `popup` && (ri = this.events.on(`popupError`, ({ data: xn }) => ei(() => Jn(xn))));
-      });
-    }
-    #d() {
-      this.#networkOff?.();
-      this.#networkOff = null;
-      disposeNetwork(this);
-      for (let xn of this.#a) xn();
-      this.#a = [];
-    }
-    async dispose() {
-      this.#s ||
-        ((this.#s = !0),
-        await this.#o?.stop().catch(() => {}),
-        ++this.#runtimeEpoch,
-        this.#runtimeListeners > 0 && (await this.#setRuntimeCapture(!1)),
-        (this.#runtimeListeners = 0),
-        this.#d(),
-        (this.#c = 0),
-        await this.events.emit(`close`),
-        this.events.clearListeners(),
-        this.#e.clear());
-    }
-    reconnect(xn: string) {
-      ((this.#n = xn),
-        (this.#s = !1),
-        ++this.#runtimeEpoch,
-        this.#d(),
-        this.#l(),
-        (this.#r = this.frameManager.getFrame(this.frameManager.mainFrameId)?.url ?? this.#r),
-        this.#c > 0 && this.#p(!0),
-        this.#runtimeListeners > 0 && this.#setRuntimeCapture(!0, void 0, !0));
-    }
-    #f() {
-      return [...new Set([this.#n, ...[...this.frameManager.frames.values()].map((xn) => xn.sessionId)])];
-    }
-    async prepareForPotentialFileChooser() {
-      this.#c !== 0 && (await this.#p(!0));
-    }
-    #p(xn: boolean, jn: string[] = this.#f()) {
-      return withoutReplContext(async () => {
-        await Promise.allSettled(
-          jn.map((jn) => this.cdp.send(`Page.setInterceptFileChooserDialog`, { enabled: xn }, jn)),
-        );
-      });
-    }
-    #m() {
-      ((this.#c += 1), this.#c === 1 && this.#p(!0));
-    }
-    #h() {
-      this.#c !== 0 && (--this.#c, this.#c === 0 && this.#p(!1));
-    }
-    #setRuntimeCapture(enabled: boolean, sessions: string[] = this.#f(), clearEntries = !1) {
-      const epoch = this.#runtimeEpoch;
-      return (this.#runtimeReady = this.#runtimeReady.then(() =>
-        withoutReplContext(async () => {
-          await Promise.allSettled(
-            sessions.map(async (session) => {
-              if (enabled) {
-                if (clearEntries) await this.cdp.send(`Runtime.discardConsoleEntries`, void 0, session).catch(() => {});
-                if (epoch !== this.#runtimeEpoch || this.#runtimeListeners === 0) return;
+          ti = (xn: unknown) => {
+            (async () => {
+              try {
+                if (jn.predicate && !(await jn.predicate(xn))) return;
+                ei(() => Jn(xn));
+              } catch (xn) {
+                ei(() => Yn(xn instanceof Error ? xn : Error(String(xn))));
               }
-              await this.cdp.send(
-                enabled || hasPageBindings(this) ? `Runtime.enable` : `Runtime.disable`,
-                void 0,
-                session,
-              );
-            }),
-          );
-        }),
-      ));
-    }
-    #addRuntimeListener() {
-      ((this.#runtimeListeners += 1),
-        this.#runtimeListeners === 1 && (++this.#runtimeEpoch, this.#setRuntimeCapture(!0, void 0, !0)));
-    }
-    #removeRuntimeListener() {
-      this.#runtimeListeners !== 0 &&
-        (--this.#runtimeListeners, this.#runtimeListeners === 0 && (++this.#runtimeEpoch, this.#setRuntimeCapture(!1)));
-    }
-    async #g() {
-      for (let xn of this.frameManager.frames.values())
-        if (xn.sessionId !== this.#n)
-          try {
-            let { root: jn } = await this.cdp.send(`DOM.getDocument`, { depth: 0 }, xn.sessionId),
-              { nodeIds: Vn } = await this.cdp.send(
-                `DOM.querySelectorAll`,
-                { nodeId: jn.nodeId, selector: `input[type=file]` },
-                xn.sessionId,
-              );
-            if (Vn.length === 0) continue;
-            let qn = Vn[Vn.length - 1],
-              { node: Jn } = await this.cdp.send(`DOM.describeNode`, { nodeId: qn }, xn.sessionId),
-              Yn = (Jn.attributes ?? []).includes(`multiple`);
-            return new FileChooser(this, xn.frameId, Jn.backendNodeId, Yn);
-          } catch {}
-      return null;
-    }
-    async resolveSessionId(xn?: string): Promise<string> {
-      if (this.#runtimeListeners > 0) await this.#runtimeReady;
-      if (xn && this.frameManager.hasSession(xn)) return xn;
-      let jn = await this.browser.resolvePageSession(this.targetId, this.#n);
-      return (jn !== this.#n && (this.#n = jn), jn);
-    }
-    async goto(xn: string, jn: GotoOptions = {}) {
-      await networkReady(this);
-      const releaseNetwork = [`interactive`, `stable`, `networkidle`].includes(jn.waitUntil ?? `interactive`)
-        ? acquireNetwork(this.cdp, await this.resolveSessionId())
-        : null;
-      const documents = trackDocumentResponses(this, this.frameManager.mainFrameId);
-      const readinessController = new AbortController();
-      let readiness: Promise<void> | undefined;
-      try {
-        await releaseNetwork?.ready;
-        await documents.ready;
-        let Vn = jn.waitUntil ?? `interactive`,
-          qn = await this.resolveSessionId(this.#n),
-          Jn = () => {},
-          Yn =
-            Vn === `commit`
-              ? null
-              : Vn === `interactive` || Vn === `stable`
-                ? (readiness = waitForNavigationReadiness(
-                    this,
-                    Vn,
-                    DEFAULT_WAIT_TIMEOUT_MS,
-                    readinessController.signal,
-                  ).then(() => {}))
-                : Vn === `networkidle`
-                  ? this.#S(DEFAULT_WAIT_TIMEOUT_MS)
-                  : new Promise<void>((xn, jn) => {
-                      let Yn = !1,
-                        Zn: ReturnType<typeof setTimeout> | undefined,
-                        Qn = () => {},
-                        ei = (xn: () => void) => {
-                          Yn || ((Yn = !0), clearTimeout(Zn), Qn(), xn());
-                        };
-                      Zn = setTimeout(() => {
-                        ei(() => jn(Error(`Timed out waiting for "${Vn}" after goto`)));
-                      }, DEFAULT_WAIT_TIMEOUT_MS);
-                      let ti = Vn === `load` ? `Page.loadEventFired` : `Page.domContentEventFired`;
-                      ((Qn = this.cdp.on(ti, (jn, Vn) => {
-                        Vn.sessionId === qn && ei(xn);
-                      })),
-                        (Jn = () => ei(xn)));
-                    });
-        Yn?.catch(() => {});
-        const Zn = await this.cdp.send(`Page.navigate`, { url: xn }, qn);
-        if (Zn.errorText) throw Error(Zn.errorText);
-        this.#r = (await this.cdp.send(`Page.getFrameTree`, {}, qn)).frameTree.frame.url;
-        if (Vn === `domcontentloaded` && Yn) {
-          if (!Zn.loaderId) {
-            (Jn(), await this.#v(`Timed out waiting for "${Vn}" after goto`));
-            return null;
-          }
-          try {
-            await Yn;
-          } catch (xn) {
-            if (!(await this.#_())) throw xn;
-          }
-          return documents.response(Zn.loaderId);
-        }
-        Yn && (await Yn);
-        return documents.response(Zn.loaderId);
-      } finally {
-        readinessController.abort();
-        await readiness?.catch(() => {});
-        (documents.dispose(), releaseNetwork?.());
-      }
-    }
-    async goBack() {
-      return await this.#historyStep(-1);
-    }
-    async goForward() {
-      return await this.#historyStep(1);
-    }
-    async #historyStep(delta: number) {
-      let history = await this._sendToTarget(`Page.getNavigationHistory`),
-        entry = history.entries[history.currentIndex + delta];
-      if (!entry) return null;
-      return await this.#navigationResponse(() =>
-        this._sendToTarget(`Page.navigateToHistoryEntry`, { entryId: entry.id }),
-      );
-    }
-    async reload() {
-      return await this.#navigationResponse(() => this._sendToTarget(`Page.reload`));
-    }
-    async waitForTimeout(timeout: number) {
-      await sleep$12(timeout);
-    }
-    async setContent(html: string, options: SetContentOptions = {}) {
-      const waitUntil = options.waitUntil ?? `load`,
-        timeout = options.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
-      if (![`load`, `domcontentloaded`, `networkidle`, `commit`].includes(waitUntil))
-        throw Error(
-          `page.setContent: waitUntil must be one of load, domcontentloaded, networkidle, commit; got "${waitUntil}"`,
-        );
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const deadline = new Promise<never>((_, reject) => {
-        if (timeout > 0)
-          timer = setTimeout(
-            () => reject(Error(`page.setContent: Timeout ${timeout}ms exceeded waiting for "${waitUntil}"`)),
-            timeout,
-          );
-      });
-      const idle = waitUntil === `networkidle` ? this.#S(timeout > 0 ? timeout : 2147483647) : null;
-      idle?.catch(() => {});
-      try {
-        await Promise.race([
-          deadline,
-          (async () => {
-            await this.evaluate(
-              ({ html, waitUntil }: { html: string; waitUntil: string }) => {
-                document.open();
-                const ready =
-                  waitUntil === `commit`
-                    ? null
-                    : new Promise<void>((resolve) =>
-                        waitUntil === `domcontentloaded`
-                          ? document.addEventListener(`DOMContentLoaded`, () => resolve(), { once: !0 })
-                          : window.addEventListener(`load`, () => resolve(), { once: !0 }),
-                      );
-                document.write(html);
-                document.close();
-                return ready;
-              },
-              { html, waitUntil },
-            );
-            await idle;
-          })(),
-        ]);
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    async waitForLoadState(
-      state: LoadState = `interactive`,
-      options: number | { timeout?: number } | undefined = DEFAULT_WAIT_TIMEOUT_MS,
-    ) {
-      let timeout = typeof options == `number` ? options : (options?.timeout ?? DEFAULT_WAIT_TIMEOUT_MS);
-      if (state === `interactive` || state === `stable`) {
-        await waitForNavigationReadiness(this, state, timeout);
-        return;
-      }
-      if (state === `commit`) return;
-      if (state === `networkidle`) {
-        await this.#S(timeout);
-        return;
-      }
-      if (state !== `load` && state !== `domcontentloaded`)
-        throw Error(
-          `waitForLoadState: unsupported state "${state}"; expected load, domcontentloaded, networkidle, commit, interactive or stable`,
-        );
-      let sessionId = await this.resolveSessionId(this.#n),
-        reached = state === `load` ? (xn: unknown) => xn === `complete` : (xn: unknown) => xn !== `loading`,
-        unsubscribe = () => {},
-        timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await new Promise<void>((resolve, reject) => {
-          ((timer = setTimeout(() => reject(Error(`Timed out waiting for load state "${state}"`)), timeout)),
-            (unsubscribe = this.cdp.on(
-              state === `load` ? `Page.loadEventFired` : `Page.domContentEventFired`,
-              (xn, meta) => {
-                meta.sessionId === sessionId && resolve();
-              },
-            )),
-            this.evaluate(`document.readyState`).then(
-              (xn) => {
-                reached(xn) && resolve();
-              },
-              () => {},
-            ));
-        });
-      } finally {
-        (clearTimeout(timer), unsubscribe());
-      }
-    }
-    async #_() {
-      return (await this.evaluate(`document.readyState`).catch(() => `loading`)) !== `loading`;
-    }
-    async #v(xn: string, jn: number = DEFAULT_WAIT_TIMEOUT_MS) {
-      let Vn = Date.now();
-      for (; Date.now() - Vn < jn;) {
-        if (await this.#_()) return;
-        await sleep$12(50);
-      }
-      throw Error(xn);
-    }
-    async waitForURL(match: Parameters<typeof urlMatches>[1], options: WaitForUrlOptions = {}) {
-      let timeout = options.timeout ?? DEFAULT_WAIT_TIMEOUT_MS,
-        start = Date.now();
-      for (; Date.now() - start < timeout;) {
-        if (await urlMatches(this.url(), match)) {
-          options.waitUntil &&
-            (await this.waitForLoadState(options.waitUntil, {
-              timeout: Math.max(0, timeout - (Date.now() - start)),
-            }));
-          return;
-        }
-        await sleep$12(100);
-      }
-      throw Error(`Timed out waiting for URL match: ${String(match)}`);
-    }
-    async waitForFunction(
-      xn: string | ((arg: never) => unknown),
-      jn?: unknown,
-      Vn?: WaitForFunctionOptions,
-    ): Promise<unknown> {
-      let qn = Vn?.polling ?? `raf`,
-        Jn = Vn?.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
-      if (qn !== `raf` && !(typeof qn == `number` && Number.isFinite(qn) && qn > 0))
-        throw Error(`page.waitForFunction: polling must be "raf" or a positive number of milliseconds`);
-      if (!(typeof Jn == `number` && Number.isFinite(Jn) && Jn >= 0))
-        throw Error(`page.waitForFunction: timeout must be a non-negative number of milliseconds (0 waits forever)`);
-      let Yn = typeof xn == `function` ? xn.toString() : String(xn),
-        Zn = Jn > 0 ? Date.now() + Jn : 1 / 0,
-        Qn = `async function(arg, polling, remainingMs) { var __name = (t) => t; const predicate = (a) => { const value = (${Yn}); return typeof value === 'function' ? value(a) : value; }; const start = performance.now(); const next = () => new Promise((resolve) => { if (polling !== 'raf') { setTimeout(resolve, polling); return; } let frame; const fallback = setTimeout(() => { resolve(); cancelAnimationFrame(frame); }, ${WAIT_FOR_FUNCTION_RAF_FALLBACK_MS}); frame = requestAnimationFrame(() => { clearTimeout(fallback); resolve(); }); }); for (;;) { const value = await predicate(arg); if (value) return { done: true, value }; if (remainingMs > 0 && performance.now() - start >= remainingMs) return { done: false }; await next(); } }`,
-        Cn: (() => void) | undefined,
-        $n = new Promise<never>((jn, qn) => {
-          Cn = this.events.on(`close`, () => qn(Error(`page.waitForFunction: the page closed while waiting`)));
-        });
-      $n.catch(() => {});
-      try {
-        for (;;) {
-          let xn = Zn - Date.now();
-          if (xn <= 0) throw new WaitForFunctionTimeoutError(Yn, Jn);
-          let Vn: ReturnType<typeof setTimeout> | undefined,
-            Xn = new Promise<never>((jn, qn) => {
-              Number.isFinite(xn) && (Vn = setTimeout(() => qn(new WaitForFunctionTimeoutError(Yn, Jn)), xn));
-            }),
-            ei = (async () => {
-              let Vn = await this.#x(),
-                { result: Jn, exceptionDetails: Zn } = await this._sendToTarget(
-                  `Runtime.callFunctionOn`,
-                  {
-                    objectId: Vn,
-                    functionDeclaration: Qn,
-                    arguments: [{ value: jn }, { value: qn }, { value: Number.isFinite(xn) ? xn : 0 }],
-                    returnByValue: !0,
-                    awaitPromise: !0,
-                  },
-                  { timeoutMs: Number.isFinite(xn) ? xn + WAIT_FOR_FUNCTION_CALL_MARGIN_MS : 0 },
-                );
-              if (Zn) throw Error(formatRuntimeException(Zn, `page.waitForFunction: the page function threw`));
-              return Jn.value;
             })();
-          ei.catch(() => {});
-          try {
-            let xn = await Promise.race([ei, Xn, $n]);
-            if (readOptionalProperty(xn, `done`)) return readProperty(xn, `value`);
-          } catch (xn) {
-            if (isUnserializableResultError(xn)) return !0;
-            if (this.#s || (this.#closeRequested && isSessionDetachedError(xn)))
-              throw Error(`page.waitForFunction: the page closed while waiting`);
-            if (!isNavigationInterruptedError(xn)) throw xn;
-            await Promise.race([sleep$12(20), $n]);
-          } finally {
-            clearTimeout(Vn);
-          }
-        }
-      } finally {
-        definedOrThrow(Cn)();
-      }
+          },
+          ni = setTimeout(() => {
+            ei(() => Yn(Error(`Timed out waiting for page event "${String(xn)}"`)));
+          }, Vn),
+          ri = this.on(`download`, ti);
+        this.cdp
+          .send(`OmO.waitForDownload`, { startedAfterMs: qn, timeoutMs: Vn }, void 0, {
+            extensionBridge: this.browser.extensionBridgeRoute,
+          })
+          .then((xn) => {
+            ti(
+              new OmODownload(this, {
+                guid: String(xn.downloadId),
+                sourcePath: xn.absolutePath,
+                startedAfterMs: qn,
+                suggestedFilename: path.basename(xn.absolutePath),
+                url: this.url(),
+              }),
+            );
+          })
+          .catch(() => {});
+      });
     }
-    async waitForSelector(xn: string, jn: WaitForSelectorOptions = {}) {
-      let Vn = jn.state ?? `visible`,
-        qn = jn.timeout ?? 3e3,
-        Jn = [0, 20, 50, 100, 100, 500],
-        Yn = Date.now(),
-        Zn = 0;
-      for (;;) {
-        if (Date.now() - Yn >= qn)
-          throw Error(`waitForSelector: timed out after ${qn}ms waiting for "${xn}" to be ${Vn}`);
-        await this.evaluate(selectorGuardExpression(xn, testIdAttributeName));
-        let jn = await this.evaluate((xn: string) => {
-          let jn = document.querySelector(xn);
-          if (!jn) return { attached: !1, visible: !1 };
-          let Vn = jn.getBoundingClientRect(),
-            qn = window.getComputedStyle(jn);
-          return {
-            attached: !0,
-            visible:
-              qn.visibility !== `hidden` &&
-              qn.display !== `none` &&
-              parseFloat(qn.opacity) !== 0 &&
-              Vn.width > 0 &&
-              Vn.height > 0,
-          };
-        }, xn);
-        if (
-          Vn === `attached`
-            ? jn.attached
-            : Vn === `detached`
-              ? !jn.attached
-              : Vn === `visible`
-                ? jn.visible
-                : !jn.visible
-        )
-          return;
-        let Qn = Jn[Math.min(Zn++, Jn.length - 1)];
-        await sleep$12(Qn);
-      }
-    }
-    locator(xn: string, jn: LocatorFilterOptions = {}) {
-      return new Locator(this, xn).filter(jn);
-    }
-    async click(xn: string, jn?: Parameters<Locator["click"]>[0]) {
-      await this.locator(xn).click(jn);
-    }
-    async fill(xn: string, jn: string) {
-      await this.locator(xn).fill(jn);
-    }
-    async fillSecret(xn: string, jn: FillSecretOptions): Promise<FillSecretResult> {
-      return await this.locator(xn).fillSecret(jn);
-    }
-    async $(xn: string) {
-      return (
-        replPrint(`warn`, `page.$() is deprecated in OmOWright — use page.locator(selector).first() instead`),
-        this.locator(xn).first()
-      );
-    }
-    async $$(xn: string) {
-      return (
-        replPrint(`warn`, `page.$$() is deprecated in OmOWright — use page.locator(selector).all() instead`),
-        await this.locator(xn).all()
-      );
-    }
-    async $$eval(xn: string, jn: Parameters<Locator["evaluateAll"]>[0], Vn?: Parameters<Locator["evaluateAll"]>[1]) {
-      return await this.locator(xn).evaluateAll(jn, Vn);
-    }
-    getByRole(xn: string, jn: Parameters<typeof Locator.createRoleSelector>[1] = {}) {
-      return new Locator(this, Locator.createRoleSelector(xn, jn));
-    }
-    getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp)
-        return new Locator(this, `internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return new Locator(this, jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
-    }
-    getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
-      if (xn instanceof RegExp) return new Locator(this, `text:/${xn.source}/${xn.flags}`);
-      let Vn = JSON.stringify(xn);
-      return new Locator(this, jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
-    }
-    frameLocator(xn: string) {
-      return new FrameLocator(this, this.mainFrame(), xn);
-    }
-    evaluate<R>(pageFunction: () => R | PromiseLike<R>, arg?: undefined, options?: EvaluateOptions): Promise<R>;
-    evaluate<R, A>(pageFunction: (arg: A) => R | PromiseLike<R>, arg: A, options?: EvaluateOptions): Promise<R>;
-    evaluate<R = unknown>(expression: string, argOrOptions?: unknown, options?: EvaluateOptions): Promise<R>;
-    evaluate(
-      pageFunction: string | ((arg: never) => unknown),
-      arg?: unknown,
-      options?: EvaluateOptions,
-    ): Promise<unknown>;
-    async evaluate(xn: string | ((arg: never) => unknown), jn?: unknown, Vn?: EvaluateOptions): Promise<unknown> {
-      let { actualArg: qn, evaluateOptions: Jn } = resolveEvaluateCall(xn, jn, Vn);
-      if (typeof xn == `string` && qn === void 0) {
-        let { result: jn, exceptionDetails: Vn } = await this._sendToTarget(`Runtime.evaluate`, {
-          expression: xn,
-          returnByValue: !0,
-          awaitPromise: !0,
-          userGesture: Jn.userGesture,
-        });
-        if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
-        return jn.value;
-      }
-      let Yn = typeof xn == `function` ? xn.toString() : xn,
-        Zn = await this.#x();
-      try {
-        let { result: xn, exceptionDetails: jn } = await this._sendToTarget(`Runtime.callFunctionOn`, {
-          objectId: Zn,
-          functionDeclaration: `function(arg) { var __name = (t) => t; return (${Yn})(arg); }`,
-          arguments: [{ value: qn }],
-          returnByValue: !0,
-          awaitPromise: !0,
-          userGesture: Jn.userGesture,
-        });
-        if (jn) throw Error(formatRuntimeException(jn, `Evaluation failed`));
-        return xn.value;
-      } finally {
-        await this._sendToTarget(`Runtime.releaseObject`, { objectId: Zn }).catch(() => {});
-      }
-    }
-    evaluateInFrame<R>(
-      frameId: string | null,
-      pageFunction: () => R | PromiseLike<R>,
-      arg?: undefined,
-      options?: EvaluateOptions,
-    ): Promise<R>;
-    evaluateInFrame<R, A>(
-      frameId: string | null,
-      pageFunction: (arg: A) => R | PromiseLike<R>,
-      arg: A,
-      options?: EvaluateOptions,
-    ): Promise<R>;
-    evaluateInFrame<R = unknown>(
-      frameId: string | null,
-      expression: string,
-      argOrOptions?: unknown,
-      options?: EvaluateOptions,
-    ): Promise<R>;
-    evaluateInFrame(
-      frameId: string | null,
-      pageFunction: string | ((arg: never) => unknown),
-      arg?: unknown,
-      options?: EvaluateOptions,
-    ): Promise<unknown>;
-    async evaluateInFrame(
-      xn: string | null,
-      jn: string | ((arg: never) => unknown),
-      Vn?: unknown,
-      qn?: EvaluateOptions,
-    ): Promise<unknown> {
-      let Jn = this.frameManager.getFrame(xn);
-      if (!Jn) throw Error(`Frame is not available: ${xn}`);
-      let { actualArg: Yn, evaluateOptions: Zn } = resolveEvaluateCall(jn, Vn, qn),
-        Qn = await this.resolveSessionId(Jn.sessionId);
-      if (typeof jn == `string` && Yn === void 0) {
-        let Vn = await this.frameManager.ensureInjected(xn);
-        if (!Vn) throw Error(`Frame isolated world is not ready: ${xn}`);
-        let { result: qn, exceptionDetails: Jn } = await this.cdp.send(
-          `Runtime.evaluate`,
-          { expression: jn, contextId: Vn, returnByValue: !0, awaitPromise: !0, userGesture: Zn.userGesture },
-          Qn,
-        );
-        if (Jn) throw Error(formatRuntimeException(Jn, `Evaluation failed`));
-        return qn.value;
-      }
-      let ei = typeof jn == `function` ? jn.toString() : jn,
-        ti = await this.frameManager.ensureInjected(xn);
-      if (!ti) throw Error(`Frame isolated world is not ready: ${xn}`);
-      let { result: ni, exceptionDetails: ri } = await this.cdp.send(
-        `Runtime.callFunctionOn`,
-        {
-          functionDeclaration: `function(arg) { var __name = (t) => t; return (${ei})(arg); }`,
-          arguments: [{ value: Yn }],
-          executionContextId: ti,
-          returnByValue: !0,
-          awaitPromise: !0,
-          userGesture: Zn.userGesture,
+    return await new Promise((qn, Jn) => {
+      let Yn = !1,
+        Zn: ReturnType<typeof setTimeout> | null = null,
+        ri = () => {},
+        Qn = () => {
+          (ni(), ri(), clearTimeout(ti), Zn && clearTimeout(Zn));
         },
+        ei = (xn: () => void) => {
+          Yn || ((Yn = !0), Qn(), xn());
+        },
+        ti = setTimeout(() => {
+          ei(() => Jn(Error(`Timed out waiting for page event "${String(xn)}"`)));
+        }, Vn);
+      xn === `filechooser` &&
+        Vn > FILECHOOSER_OOPIF_FALLBACK_MS &&
+        (Zn = setTimeout(() => {
+          Yn ||
+            this.#g().then((xn) => {
+              xn && !Yn && ei(() => qn(xn));
+            });
+        }, FILECHOOSER_OOPIF_FALLBACK_MS));
+      let ni = this.on(xn, (xn) => {
+        (async () => {
+          try {
+            if (jn.predicate && !(await jn.predicate(xn))) return;
+            ei(() => qn(xn));
+          } catch (xn) {
+            ei(() => Jn(xn instanceof Error ? xn : Error(String(xn))));
+          }
+        })();
+      });
+      xn === `popup` && (ri = this.events.on(`popupError`, ({ data: xn }) => ei(() => Jn(xn))));
+    });
+  }
+  #d() {
+    this.#networkOff?.();
+    this.#networkOff = null;
+    disposeNetwork(this);
+    for (let xn of this.#a) xn();
+    this.#a = [];
+  }
+  async dispose() {
+    this.#s ||
+      ((this.#s = !0),
+      await this.#o?.stop().catch(() => {}),
+      ++this.#runtimeEpoch,
+      this.#runtimeListeners > 0 && (await this.#setRuntimeCapture(!1)),
+      (this.#runtimeListeners = 0),
+      this.#d(),
+      (this.#c = 0),
+      await this.events.emit(`close`),
+      this.events.clearListeners(),
+      this.#e.clear());
+  }
+  reconnect(xn: string) {
+    ((this.#n = xn),
+      (this.#s = !1),
+      ++this.#runtimeEpoch,
+      this.#d(),
+      this.#l(),
+      (this.#r = this.frameManager.getFrame(this.frameManager.mainFrameId)?.url ?? this.#r),
+      this.#c > 0 && this.#p(!0),
+      this.#runtimeListeners > 0 && this.#setRuntimeCapture(!0, void 0, !0));
+  }
+  #f() {
+    return [...new Set([this.#n, ...[...this.frameManager.frames.values()].map((xn) => xn.sessionId)])];
+  }
+  async prepareForPotentialFileChooser() {
+    this.#c !== 0 && (await this.#p(!0));
+  }
+  #p(xn: boolean, jn: string[] = this.#f()) {
+    return withoutReplContext(async () => {
+      await Promise.allSettled(
+        jn.map((jn) => this.cdp.send(`Page.setInterceptFileChooserDialog`, { enabled: xn }, jn)),
+      );
+    });
+  }
+  #m() {
+    ((this.#c += 1), this.#c === 1 && this.#p(!0));
+  }
+  #h() {
+    this.#c !== 0 && (--this.#c, this.#c === 0 && this.#p(!1));
+  }
+  #setRuntimeCapture(enabled: boolean, sessions: string[] = this.#f(), clearEntries = !1) {
+    const epoch = this.#runtimeEpoch;
+    return (this.#runtimeReady = this.#runtimeReady.then(() =>
+      withoutReplContext(async () => {
+        await Promise.allSettled(
+          sessions.map(async (session) => {
+            if (enabled) {
+              if (clearEntries) await this.cdp.send(`Runtime.discardConsoleEntries`, void 0, session).catch(() => {});
+              if (epoch !== this.#runtimeEpoch || this.#runtimeListeners === 0) return;
+            }
+            await this.cdp.send(
+              enabled || hasPageBindings(this) ? `Runtime.enable` : `Runtime.disable`,
+              void 0,
+              session,
+            );
+          }),
+        );
+      }),
+    ));
+  }
+  #addRuntimeListener() {
+    ((this.#runtimeListeners += 1),
+      this.#runtimeListeners === 1 && (++this.#runtimeEpoch, this.#setRuntimeCapture(!0, void 0, !0)));
+  }
+  #removeRuntimeListener() {
+    this.#runtimeListeners !== 0 &&
+      (--this.#runtimeListeners, this.#runtimeListeners === 0 && (++this.#runtimeEpoch, this.#setRuntimeCapture(!1)));
+  }
+  async #g() {
+    for (let xn of this.frameManager.frames.values())
+      if (xn.sessionId !== this.#n)
+        try {
+          let { root: jn } = await this.cdp.send(`DOM.getDocument`, { depth: 0 }, xn.sessionId),
+            { nodeIds: Vn } = await this.cdp.send(
+              `DOM.querySelectorAll`,
+              { nodeId: jn.nodeId, selector: `input[type=file]` },
+              xn.sessionId,
+            );
+          if (Vn.length === 0) continue;
+          let qn = Vn[Vn.length - 1],
+            { node: Jn } = await this.cdp.send(`DOM.describeNode`, { nodeId: qn }, xn.sessionId),
+            Yn = (Jn.attributes ?? []).includes(`multiple`);
+          return new FileChooser(this, xn.frameId, Jn.backendNodeId, Yn);
+        } catch {}
+    return null;
+  }
+  async resolveSessionId(xn?: string): Promise<string> {
+    if (this.#runtimeListeners > 0) await this.#runtimeReady;
+    if (xn && this.frameManager.hasSession(xn)) return xn;
+    let jn = await this.browser.resolvePageSession(this.targetId, this.#n);
+    return (jn !== this.#n && (this.#n = jn), jn);
+  }
+  async goto(xn: string, jn: GotoOptions = {}) {
+    await networkReady(this);
+    const releaseNetwork = [`interactive`, `stable`, `networkidle`].includes(jn.waitUntil ?? `interactive`)
+      ? acquireNetwork(this.cdp, await this.resolveSessionId())
+      : null;
+    const documents = trackDocumentResponses(this, this.frameManager.mainFrameId);
+    const readinessController = new AbortController();
+    let readiness: Promise<void> | undefined;
+    try {
+      await releaseNetwork?.ready;
+      await documents.ready;
+      let Vn = jn.waitUntil ?? `interactive`,
+        qn = await this.resolveSessionId(this.#n),
+        Jn = () => {},
+        Yn =
+          Vn === `commit`
+            ? null
+            : Vn === `interactive` || Vn === `stable`
+              ? (readiness = waitForNavigationReadiness(
+                  this,
+                  Vn,
+                  DEFAULT_WAIT_TIMEOUT_MS,
+                  readinessController.signal,
+                ).then(() => {}))
+              : Vn === `networkidle`
+                ? this.#S(DEFAULT_WAIT_TIMEOUT_MS)
+                : new Promise<void>((xn, jn) => {
+                    let Yn = !1,
+                      Zn: ReturnType<typeof setTimeout> | undefined,
+                      Qn = () => {},
+                      ei = (xn: () => void) => {
+                        Yn || ((Yn = !0), clearTimeout(Zn), Qn(), xn());
+                      };
+                    Zn = setTimeout(() => {
+                      ei(() => jn(Error(`Timed out waiting for "${Vn}" after goto`)));
+                    }, DEFAULT_WAIT_TIMEOUT_MS);
+                    let ti = Vn === `load` ? `Page.loadEventFired` : `Page.domContentEventFired`;
+                    ((Qn = this.cdp.on(ti, (jn, Vn) => {
+                      Vn.sessionId === qn && ei(xn);
+                    })),
+                      (Jn = () => ei(xn)));
+                  });
+      Yn?.catch(() => {});
+      const Zn = await this.cdp.send(`Page.navigate`, { url: xn }, qn);
+      if (Zn.errorText) throw Error(Zn.errorText);
+      this.#r = (await this.cdp.send(`Page.getFrameTree`, {}, qn)).frameTree.frame.url;
+      if (Vn === `domcontentloaded` && Yn) {
+        if (!Zn.loaderId) {
+          (Jn(), await this.#v(`Timed out waiting for "${Vn}" after goto`));
+          return null;
+        }
+        try {
+          await Yn;
+        } catch (xn) {
+          if (!(await this.#_())) throw xn;
+        }
+        return documents.response(Zn.loaderId);
+      }
+      Yn && (await Yn);
+      return documents.response(Zn.loaderId);
+    } finally {
+      readinessController.abort();
+      await readiness?.catch(() => {});
+      (documents.dispose(), releaseNetwork?.());
+    }
+  }
+  async goBack() {
+    return await this.#historyStep(-1);
+  }
+  async goForward() {
+    return await this.#historyStep(1);
+  }
+  async #historyStep(delta: number) {
+    let history = await this._sendToTarget(`Page.getNavigationHistory`),
+      entry = history.entries[history.currentIndex + delta];
+    if (!entry) return null;
+    return await this.#navigationResponse(() =>
+      this._sendToTarget(`Page.navigateToHistoryEntry`, { entryId: entry.id }),
+    );
+  }
+  async reload() {
+    return await this.#navigationResponse(() => this._sendToTarget(`Page.reload`));
+  }
+  async waitForTimeout(timeout: number) {
+    await sleep$12(timeout);
+  }
+  async setContent(html: string, options: SetContentOptions = {}) {
+    const waitUntil = options.waitUntil ?? `load`,
+      timeout = options.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
+    if (![`load`, `domcontentloaded`, `networkidle`, `commit`].includes(waitUntil))
+      throw Error(
+        `page.setContent: waitUntil must be one of load, domcontentloaded, networkidle, commit; got "${waitUntil}"`,
+      );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      if (timeout > 0)
+        timer = setTimeout(
+          () => reject(Error(`page.setContent: Timeout ${timeout}ms exceeded waiting for "${waitUntil}"`)),
+          timeout,
+        );
+    });
+    const idle = waitUntil === `networkidle` ? this.#S(timeout > 0 ? timeout : 2147483647) : null;
+    idle?.catch(() => {});
+    try {
+      await Promise.race([
+        deadline,
+        (async () => {
+          await this.evaluate(
+            ({ html, waitUntil }: { html: string; waitUntil: string }) => {
+              document.open();
+              const ready =
+                waitUntil === `commit`
+                  ? null
+                  : new Promise<void>((resolve) =>
+                      waitUntil === `domcontentloaded`
+                        ? document.addEventListener(`DOMContentLoaded`, () => resolve(), { once: !0 })
+                        : window.addEventListener(`load`, () => resolve(), { once: !0 }),
+                    );
+              document.write(html);
+              document.close();
+              return ready;
+            },
+            { html, waitUntil },
+          );
+          await idle;
+        })(),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async waitForLoadState(
+    state: LoadState = `interactive`,
+    options: number | { timeout?: number } | undefined = DEFAULT_WAIT_TIMEOUT_MS,
+  ) {
+    let timeout = typeof options == `number` ? options : (options?.timeout ?? DEFAULT_WAIT_TIMEOUT_MS);
+    if (state === `interactive` || state === `stable`) {
+      await waitForNavigationReadiness(this, state, timeout);
+      return;
+    }
+    if (state === `commit`) return;
+    if (state === `networkidle`) {
+      await this.#S(timeout);
+      return;
+    }
+    if (state !== `load` && state !== `domcontentloaded`)
+      throw Error(
+        `waitForLoadState: unsupported state "${state}"; expected load, domcontentloaded, networkidle, commit, interactive or stable`,
+      );
+    let sessionId = await this.resolveSessionId(this.#n),
+      reached = state === `load` ? (xn: unknown) => xn === `complete` : (xn: unknown) => xn !== `loading`,
+      unsubscribe = () => {},
+      timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ((timer = setTimeout(() => reject(Error(`Timed out waiting for load state "${state}"`)), timeout)),
+          (unsubscribe = this.cdp.on(
+            state === `load` ? `Page.loadEventFired` : `Page.domContentEventFired`,
+            (xn, meta) => {
+              meta.sessionId === sessionId && resolve();
+            },
+          )),
+          this.evaluate(`document.readyState`).then(
+            (xn) => {
+              reached(xn) && resolve();
+            },
+            () => {},
+          ));
+      });
+    } finally {
+      (clearTimeout(timer), unsubscribe());
+    }
+  }
+  async #_() {
+    return (await this.evaluate(`document.readyState`).catch(() => `loading`)) !== `loading`;
+  }
+  async #v(xn: string, jn: number = DEFAULT_WAIT_TIMEOUT_MS) {
+    let Vn = Date.now();
+    for (; Date.now() - Vn < jn;) {
+      if (await this.#_()) return;
+      await sleep$12(50);
+    }
+    throw Error(xn);
+  }
+  async waitForURL(match: Parameters<typeof urlMatches>[1], options: WaitForUrlOptions = {}) {
+    let timeout = options.timeout ?? DEFAULT_WAIT_TIMEOUT_MS,
+      start = Date.now();
+    for (; Date.now() - start < timeout;) {
+      if (await urlMatches(this.url(), match)) {
+        options.waitUntil &&
+          (await this.waitForLoadState(options.waitUntil, {
+            timeout: Math.max(0, timeout - (Date.now() - start)),
+          }));
+        return;
+      }
+      await sleep$12(100);
+    }
+    throw Error(`Timed out waiting for URL match: ${String(match)}`);
+  }
+  async waitForFunction(
+    xn: string | ((arg: never) => unknown),
+    jn?: unknown,
+    Vn?: WaitForFunctionOptions,
+  ): Promise<unknown> {
+    let qn = Vn?.polling ?? `raf`,
+      Jn = Vn?.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
+    if (qn !== `raf` && !(typeof qn == `number` && Number.isFinite(qn) && qn > 0))
+      throw Error(`page.waitForFunction: polling must be "raf" or a positive number of milliseconds`);
+    if (!(typeof Jn == `number` && Number.isFinite(Jn) && Jn >= 0))
+      throw Error(`page.waitForFunction: timeout must be a non-negative number of milliseconds (0 waits forever)`);
+    let Yn = typeof xn == `function` ? xn.toString() : String(xn),
+      Zn = Jn > 0 ? Date.now() + Jn : 1 / 0,
+      Qn = `async function(arg, polling, remainingMs) { var __name = (t) => t; const predicate = (a) => { const value = (${Yn}); return typeof value === 'function' ? value(a) : value; }; const start = performance.now(); const next = () => new Promise((resolve) => { if (polling !== 'raf') { setTimeout(resolve, polling); return; } let frame; const fallback = setTimeout(() => { resolve(); cancelAnimationFrame(frame); }, ${WAIT_FOR_FUNCTION_RAF_FALLBACK_MS}); frame = requestAnimationFrame(() => { clearTimeout(fallback); resolve(); }); }); for (;;) { const value = await predicate(arg); if (value) return { done: true, value }; if (remainingMs > 0 && performance.now() - start >= remainingMs) return { done: false }; await next(); } }`,
+      Cn: (() => void) | undefined,
+      $n = new Promise<never>((jn, qn) => {
+        Cn = this.events.on(`close`, () => qn(Error(`page.waitForFunction: the page closed while waiting`)));
+      });
+    $n.catch(() => {});
+    try {
+      for (;;) {
+        let xn = Zn - Date.now();
+        if (xn <= 0) throw new WaitForFunctionTimeoutError(Yn, Jn);
+        let Vn: ReturnType<typeof setTimeout> | undefined,
+          Xn = new Promise<never>((jn, qn) => {
+            Number.isFinite(xn) && (Vn = setTimeout(() => qn(new WaitForFunctionTimeoutError(Yn, Jn)), xn));
+          }),
+          ei = (async () => {
+            let Vn = await this.#x(),
+              { result: Jn, exceptionDetails: Zn } = await this._sendToTarget(
+                `Runtime.callFunctionOn`,
+                {
+                  objectId: Vn,
+                  functionDeclaration: Qn,
+                  arguments: [{ value: jn }, { value: qn }, { value: Number.isFinite(xn) ? xn : 0 }],
+                  returnByValue: !0,
+                  awaitPromise: !0,
+                },
+                { timeoutMs: Number.isFinite(xn) ? xn + WAIT_FOR_FUNCTION_CALL_MARGIN_MS : 0 },
+              );
+            if (Zn) throw Error(formatRuntimeException(Zn, `page.waitForFunction: the page function threw`));
+            return Jn.value;
+          })();
+        ei.catch(() => {});
+        try {
+          let xn = await Promise.race([ei, Xn, $n]);
+          if (readOptionalProperty(xn, `done`)) return readProperty(xn, `value`);
+        } catch (xn) {
+          if (isUnserializableResultError(xn)) return !0;
+          if (this.#s || (this.#closeRequested && isSessionDetachedError(xn)))
+            throw Error(`page.waitForFunction: the page closed while waiting`);
+          if (!isNavigationInterruptedError(xn)) throw xn;
+          await Promise.race([sleep$12(20), $n]);
+        } finally {
+          clearTimeout(Vn);
+        }
+      }
+    } finally {
+      definedOrThrow(Cn)();
+    }
+  }
+  async waitForSelector(xn: string, jn: WaitForSelectorOptions = {}) {
+    let Vn = jn.state ?? `visible`,
+      qn = jn.timeout ?? 3e3,
+      Jn = [0, 20, 50, 100, 100, 500],
+      Yn = Date.now(),
+      Zn = 0;
+    for (;;) {
+      if (Date.now() - Yn >= qn)
+        throw Error(`waitForSelector: timed out after ${qn}ms waiting for "${xn}" to be ${Vn}`);
+      await this.evaluate(selectorGuardExpression(xn, testIdAttributeName));
+      let jn = await this.evaluate((xn: string) => {
+        let jn = document.querySelector(xn);
+        if (!jn) return { attached: !1, visible: !1 };
+        let Vn = jn.getBoundingClientRect(),
+          qn = window.getComputedStyle(jn);
+        return {
+          attached: !0,
+          visible:
+            qn.visibility !== `hidden` &&
+            qn.display !== `none` &&
+            parseFloat(qn.opacity) !== 0 &&
+            Vn.width > 0 &&
+            Vn.height > 0,
+        };
+      }, xn);
+      if (
+        Vn === `attached` ? jn.attached : Vn === `detached` ? !jn.attached : Vn === `visible` ? jn.visible : !jn.visible
+      )
+        return;
+      let Qn = Jn[Math.min(Zn++, Jn.length - 1)];
+      await sleep$12(Qn);
+    }
+  }
+  locator(xn: string, jn: LocatorFilterOptions = {}) {
+    return new Locator(this, xn).filter(jn);
+  }
+  async click(xn: string, jn?: Parameters<Locator["click"]>[0]) {
+    await this.locator(xn).click(jn);
+  }
+  async fill(xn: string, jn: string) {
+    await this.locator(xn).fill(jn);
+  }
+  async fillSecret(xn: string, jn: FillSecretOptions): Promise<FillSecretResult> {
+    return await this.locator(xn).fillSecret(jn);
+  }
+  async $(xn: string) {
+    return (
+      replPrint(`warn`, `page.$() is deprecated in OmOWright — use page.locator(selector).first() instead`),
+      this.locator(xn).first()
+    );
+  }
+  async $$(xn: string) {
+    return (
+      replPrint(`warn`, `page.$$() is deprecated in OmOWright — use page.locator(selector).all() instead`),
+      await this.locator(xn).all()
+    );
+  }
+  async $$eval(xn: string, jn: Parameters<Locator["evaluateAll"]>[0], Vn?: Parameters<Locator["evaluateAll"]>[1]) {
+    return await this.locator(xn).evaluateAll(jn, Vn);
+  }
+  getByRole(xn: string, jn: Parameters<typeof Locator.createRoleSelector>[1] = {}) {
+    return new Locator(this, Locator.createRoleSelector(xn, jn));
+  }
+  getByLabel(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp)
+      return new Locator(this, `internal:label:/${xn.source.replaceAll(">>", ">\\x3e")}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return new Locator(this, jn.exact ? `internal:label:exact:${Vn}` : `internal:label:${Vn}`);
+  }
+  getByText(xn: string | RegExp, jn: { exact?: boolean } = {}) {
+    if (xn instanceof RegExp) return new Locator(this, `text:/${xn.source}/${xn.flags}`);
+    let Vn = JSON.stringify(xn);
+    return new Locator(this, jn.exact ? `text:exact:${Vn}` : `text:${Vn}`);
+  }
+  frameLocator(xn: string) {
+    return new FrameLocator(this, this.mainFrame(), xn);
+  }
+  evaluate<R>(pageFunction: () => R | PromiseLike<R>, arg?: undefined, options?: EvaluateOptions): Promise<R>;
+  evaluate<R, A>(pageFunction: (arg: A) => R | PromiseLike<R>, arg: A, options?: EvaluateOptions): Promise<R>;
+  evaluate<R = unknown>(expression: string, argOrOptions?: unknown, options?: EvaluateOptions): Promise<R>;
+  evaluate(
+    pageFunction: string | ((arg: never) => unknown),
+    arg?: unknown,
+    options?: EvaluateOptions,
+  ): Promise<unknown>;
+  async evaluate(xn: string | ((arg: never) => unknown), jn?: unknown, Vn?: EvaluateOptions): Promise<unknown> {
+    let { actualArg: qn, evaluateOptions: Jn } = resolveEvaluateCall(xn, jn, Vn);
+    if (typeof xn == `string` && qn === void 0) {
+      let { result: jn, exceptionDetails: Vn } = await this._sendToTarget(`Runtime.evaluate`, {
+        expression: xn,
+        returnByValue: !0,
+        awaitPromise: !0,
+        userGesture: Jn.userGesture,
+      });
+      if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
+      return jn.value;
+    }
+    let Yn = typeof xn == `function` ? xn.toString() : xn,
+      Zn = await this.#x();
+    try {
+      let { result: xn, exceptionDetails: jn } = await this._sendToTarget(`Runtime.callFunctionOn`, {
+        objectId: Zn,
+        functionDeclaration: `function(arg) { var __name = (t) => t; return (${Yn})(arg); }`,
+        arguments: [{ value: qn }],
+        returnByValue: !0,
+        awaitPromise: !0,
+        userGesture: Jn.userGesture,
+      });
+      if (jn) throw Error(formatRuntimeException(jn, `Evaluation failed`));
+      return xn.value;
+    } finally {
+      await this._sendToTarget(`Runtime.releaseObject`, { objectId: Zn }).catch(() => {});
+    }
+  }
+  evaluateInFrame<R>(
+    frameId: string | null,
+    pageFunction: () => R | PromiseLike<R>,
+    arg?: undefined,
+    options?: EvaluateOptions,
+  ): Promise<R>;
+  evaluateInFrame<R, A>(
+    frameId: string | null,
+    pageFunction: (arg: A) => R | PromiseLike<R>,
+    arg: A,
+    options?: EvaluateOptions,
+  ): Promise<R>;
+  evaluateInFrame<R = unknown>(
+    frameId: string | null,
+    expression: string,
+    argOrOptions?: unknown,
+    options?: EvaluateOptions,
+  ): Promise<R>;
+  evaluateInFrame(
+    frameId: string | null,
+    pageFunction: string | ((arg: never) => unknown),
+    arg?: unknown,
+    options?: EvaluateOptions,
+  ): Promise<unknown>;
+  async evaluateInFrame(
+    xn: string | null,
+    jn: string | ((arg: never) => unknown),
+    Vn?: unknown,
+    qn?: EvaluateOptions,
+  ): Promise<unknown> {
+    let Jn = this.frameManager.getFrame(xn);
+    if (!Jn) throw Error(`Frame is not available: ${xn}`);
+    let { actualArg: Yn, evaluateOptions: Zn } = resolveEvaluateCall(jn, Vn, qn),
+      Qn = await this.resolveSessionId(Jn.sessionId);
+    if (typeof jn == `string` && Yn === void 0) {
+      let Vn = await this.frameManager.ensureInjected(xn);
+      if (!Vn) throw Error(`Frame isolated world is not ready: ${xn}`);
+      let { result: qn, exceptionDetails: Jn } = await this.cdp.send(
+        `Runtime.evaluate`,
+        { expression: jn, contextId: Vn, returnByValue: !0, awaitPromise: !0, userGesture: Zn.userGesture },
         Qn,
       );
-      if (ri) throw Error(formatRuntimeException(ri, `Evaluation failed`));
-      return ni.value;
+      if (Jn) throw Error(formatRuntimeException(Jn, `Evaluation failed`));
+      return qn.value;
     }
-    async grantNotificationPermission() {
-      await sendCommandToExtension(
-        { method: `OmO.grantNotificationPermission`, params: { targetId: this.targetId } },
-        this.browser.extensionBridgeRoute,
-      );
+    let ei = typeof jn == `function` ? jn.toString() : jn,
+      ti = await this.frameManager.ensureInjected(xn);
+    if (!ti) throw Error(`Frame isolated world is not ready: ${xn}`);
+    let { result: ni, exceptionDetails: ri } = await this.cdp.send(
+      `Runtime.callFunctionOn`,
+      {
+        functionDeclaration: `function(arg) { var __name = (t) => t; return (${ei})(arg); }`,
+        arguments: [{ value: Yn }],
+        executionContextId: ti,
+        returnByValue: !0,
+        awaitPromise: !0,
+        userGesture: Zn.userGesture,
+      },
+      Qn,
+    );
+    if (ri) throw Error(formatRuntimeException(ri, `Evaluation failed`));
+    return ni.value;
+  }
+  async grantNotificationPermission() {
+    await sendCommandToExtension(
+      { method: `OmO.grantNotificationPermission`, params: { targetId: this.targetId } },
+      this.browser.extensionBridgeRoute,
+    );
+  }
+  url({ truncate: xn = !1 }: { truncate?: boolean } = {}) {
+    return xn ? truncateUrlForLLM(this.#r) : this.#r;
+  }
+  // #379: a sealed <title> (or one inside a sealed ancestor) reads as the placeholder.
+  async title() {
+    return await this.evaluate<string>(`(() => {
+      ${sensitiveElementGuard}
+      const title = document.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'title')[0];
+      return title && __omowSensitive(title) ? ${JSON.stringify(SENSITIVE_PLACEHOLDER)} : document.title;
+    })()`).catch(() => ``);
+  }
+  // #379: the document's HTML with every sealed subtree replaced by the placeholder, like innerHTML.
+  async content() {
+    return await this.evaluate<string>(`(() => {
+      ${sensitiveElementGuard}
+      const root = document.documentElement;
+      return __omowHasSensitive(root) ? __omowRedactedClone(root).outerHTML : root.outerHTML;
+    })()`);
+  }
+  async screenshot(xn: ScreenshotOptions = {}) {
+    let jn = normalizeScreenshotTimeout(xn.timeout),
+      Vn = jn && jn > 0 ? Date.now() + jn : void 0,
+      qn: ScreenshotClip | undefined;
+    if (xn.clip) qn = { x: xn.clip.x, y: xn.clip.y, width: xn.clip.width, height: xn.clip.height, scale: 1 };
+    else if (xn.fullPage) {
+      let xn = await this._sendToTarget(`Page.getLayoutMetrics`),
+        jn = xn.cssContentSize ?? xn.contentSize;
+      qn = { x: 0, y: 0, width: jn.width, height: jn.height, scale: 1 };
     }
-    url({ truncate: xn = !1 }: { truncate?: boolean } = {}) {
-      return xn ? truncateUrlForLLM(this.#r) : this.#r;
-    }
-    // #379: a sealed <title> (or one inside a sealed ancestor) reads as the placeholder.
-    async title() {
-      return await this.evaluate<string>(`(() => {
-        ${sensitiveElementGuard}
-        const title = document.getElementsByTagNameNS('http://www.w3.org/1999/xhtml', 'title')[0];
-        return title && __omowSensitive(title) ? ${JSON.stringify(SENSITIVE_PLACEHOLDER)} : document.title;
-      })()`).catch(() => ``);
-    }
-    // #379: the document's HTML with every sealed subtree replaced by the placeholder, like innerHTML.
-    async content() {
-      return await this.evaluate<string>(`(() => {
-        ${sensitiveElementGuard}
-        const root = document.documentElement;
-        return __omowHasSensitive(root) ? __omowRedactedClone(root).outerHTML : root.outerHTML;
-      })()`);
-    }
-    async screenshot(xn: ScreenshotOptions = {}) {
-      let jn = normalizeScreenshotTimeout(xn.timeout),
-        Vn = jn && jn > 0 ? Date.now() + jn : void 0,
-        qn: ScreenshotClip | undefined;
-      if (xn.clip) qn = { x: xn.clip.x, y: xn.clip.y, width: xn.clip.width, height: xn.clip.height, scale: 1 };
-      else if (xn.fullPage) {
-        let xn = await this._sendToTarget(`Page.getLayoutMetrics`),
-          jn = xn.cssContentSize ?? xn.contentSize;
-        qn = { x: 0, y: 0, width: jn.width, height: jn.height, scale: 1 };
-      }
-      qn &&= clampScreenshotClipToTextureLimit(qn, await this.#y());
-      let Jn = {
-          format: xn.type ?? `png`,
-          captureBeyondViewport: !!xn.fullPage,
-          quality: xn.quality,
-          ...(qn ? { clip: qn } : {}),
-        },
-        Yn: string;
+    qn &&= clampScreenshotClipToTextureLimit(qn, await this.#y());
+    let Jn = {
+        format: xn.type ?? `png`,
+        captureBeyondViewport: !!xn.fullPage,
+        quality: xn.quality,
+        ...(qn ? { clip: qn } : {}),
+      },
+      Yn: string;
+    try {
+      ({ data: Yn } = await this.#b(Jn, jn, screenshotCaptureLabel(xn)));
+    } catch (jn) {
+      if (!xn.fullPage || xn.clip || !isCaptureScreenshotTimeout(jn)) throw jn;
+      let qn = Vn ? Math.max(0, Vn - Date.now()) : void 0;
+      if (qn === 0) throw jn;
+      let Jn = { format: xn.type ?? `png`, captureBeyondViewport: !1, quality: xn.quality };
       try {
-        ({ data: Yn } = await this.#b(Jn, jn, screenshotCaptureLabel(xn)));
-      } catch (jn) {
-        if (!xn.fullPage || xn.clip || !isCaptureScreenshotTimeout(jn)) throw jn;
-        let qn = Vn ? Math.max(0, Vn - Date.now()) : void 0;
-        if (qn === 0) throw jn;
-        let Jn = { format: xn.type ?? `png`, captureBeyondViewport: !1, quality: xn.quality };
+        (({ data: Yn } = await this.#b(Jn, qn, `viewport fallback screenshot`)),
+          replPrint(`[system] full-page screenshot failed; returned viewport fallback. ${formatScreenshotError(jn)}`));
+      } catch (xn) {
+        throw Error(`${formatScreenshotError(jn)}\nViewport fallback also failed: ${formatScreenshotError(xn)}`);
+      }
+    }
+    let Zn = Buffer.from(Yn, `base64`);
+    if (xn.path)
+      if (xn.path.startsWith(`/tmp`)) {
+        let jn = this.browser.resolvePath(`tmp`),
+          Vn = path.join(jn, path.basename(xn.path));
+        (await mkdir(path.dirname(Vn), { recursive: !0 }),
+          await writeFile(Vn, Zn),
+          replPrint(`[WARN] Use ${jn} instead of /tmp. Saved it to ${Vn}`));
+      } else {
+        let jn = this.browser.resolvePath(xn.path);
+        (await mkdir(path.dirname(jn), { recursive: !0 }), await writeFile(jn, Zn));
+      }
+    return Zn;
+  }
+  async #y() {
+    return await this.evaluate<number>(`window.devicePixelRatio`).catch(() => 1);
+  }
+  async #b(xn: object, jn: number | undefined, Vn: string) {
+    let qn = jn && jn > 0 ? Date.now() + jn : void 0,
+      Jn = () => (qn === void 0 ? jn : Math.max(1, qn - Date.now()));
+    return await withSensitiveBlanking(
+      async (expression) => {
         try {
-          (({ data: Yn } = await this.#b(Jn, qn, `viewport fallback screenshot`)),
-            replPrint(
-              `[system] full-page screenshot failed; returned viewport fallback. ${formatScreenshotError(jn)}`,
-            ));
+          let { result: xn, exceptionDetails: Vn } = await this._sendToTarget(
+            `Runtime.evaluate`,
+            { expression, returnByValue: !0 },
+            { timeoutMs: Jn() },
+          );
+          if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
+          return xn.value;
         } catch (xn) {
-          throw Error(`${formatScreenshotError(jn)}\nViewport fallback also failed: ${formatScreenshotError(xn)}`);
+          throw rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
         }
-      }
-      let Zn = Buffer.from(Yn, `base64`);
-      if (xn.path)
-        if (xn.path.startsWith(`/tmp`)) {
-          let jn = this.browser.resolvePath(`tmp`),
-            Vn = path.join(jn, path.basename(xn.path));
-          (await mkdir(path.dirname(Vn), { recursive: !0 }),
-            await writeFile(Vn, Zn),
-            replPrint(`[WARN] Use ${jn} instead of /tmp. Saved it to ${Vn}`));
-        } else {
-          let jn = this.browser.resolvePath(xn.path);
-          (await mkdir(path.dirname(jn), { recursive: !0 }), await writeFile(jn, Zn));
+      },
+      async () => {
+        try {
+          return await this._sendToTarget(`Page.captureScreenshot`, xn, { timeoutMs: Jn() });
+        } catch (xn) {
+          throw rewriteCaptureScreenshotError(xn, jn, Vn);
         }
-      return Zn;
+      },
+    );
+  }
+  async annotatedScreenshot(xn: AnnotatedScreenshotOptions = {}): Promise<AnnotatedScreenshotResult> {
+    return await annotatedScreenshot(this, xn);
+  }
+  async snapshot(xn: SnapshotOptions = {}) {
+    return await takeSnapshot(this.cdp, this.frameManager, xn);
+  }
+  frames() {
+    return this.frameManager
+      .collectDescendantFrames(this.frameManager.mainFrameId)
+      .map(({ frameId: xn }) => new OmOFrame(this, xn));
+  }
+  mainFrame() {
+    let xn = this.frameManager.getFrame(this.frameManager.mainFrameId);
+    if (!xn) throw Error(`Main frame is not available`);
+    return new OmOFrame(this, xn.frameId);
+  }
+  async bringToFront() {
+    ((this.browser.page = this), replPrint(`page is now [${await this.title().catch(() => ``)}](${this.url()})`));
+  }
+  async openPopupUrl(xn: string) {
+    await this.browser.openPopupTab(xn, this.targetId);
+  }
+  get console() {
+    return (this.#t ??= new PageConsole(this));
+  }
+  video() {
+    return this.#w();
+  }
+  viewportSize() {
+    return this.#i ? { ...this.#i } : null;
+  }
+  async refreshViewportSize() {
+    let xn = await this.evaluate(() => ({
+      width: Math.round(globalThis.visualViewport?.width ?? globalThis.innerWidth ?? 0),
+      height: Math.round(globalThis.visualViewport?.height ?? globalThis.innerHeight ?? 0),
+    }));
+    if (xn.width <= 0 || xn.height <= 0) throw Error(`Measured viewport size is invalid: ${JSON.stringify(xn)}`);
+    return ((this.#i = xn), xn);
+  }
+  setCachedViewportSize(xn: ViewportSize | null | undefined) {
+    this.#i = xn ? { ...xn } : null;
+  }
+  async pdf(xn: PdfOptions = {}) {
+    let jn = xn.path ? await this.browser.ensurePath(xn.path, `write`, `page.pdf`) : void 0,
+      Vn = {
+        ...xn,
+        height: formatPdfLength(xn.height),
+        margin: xn.margin
+          ? {
+              bottom: formatPdfLength(xn.margin.bottom),
+              left: formatPdfLength(xn.margin.left),
+              right: formatPdfLength(xn.margin.right),
+              top: formatPdfLength(xn.margin.top),
+            }
+          : void 0,
+        printBackground: xn.printBackground ?? !0,
+        transferMode: `ReturnAsBase64`,
+        width: formatPdfLength(xn.width),
+      },
+      { data: qn } = await this._sendToTarget(`Page.printToPDF`, Vn),
+      Jn = Buffer.from(qn, `base64`);
+    return (jn && (await mkdir(path.dirname(jn), { recursive: !0 }).catch(() => {}), await writeFile(jn, Jn)), Jn);
+  }
+  async close(xn: PageCloseOptions = {}) {
+    this.#closeRequested = !0;
+    for (const sessionId of this.#f()) this.cdp.closeSession?.(sessionId);
+    if (
+      (await this.#w()
+        .stop()
+        .catch(() => {}),
+      xn.runBeforeUnload)
+    ) {
+      let jn = await this.resolveSessionId(this.#n);
+      await this.cdp.send(`Page.close`, void 0, jn).catch(async () => {
+        await this.browser.closeTab(this, xn);
+      });
+      return;
     }
-    async #y() {
-      return await this.evaluate<number>(`window.devicePixelRatio`).catch(() => 1);
-    }
-    async #b(xn: object, jn: number | undefined, Vn: string) {
-      let qn = jn && jn > 0 ? Date.now() + jn : void 0,
-        Jn = () => (qn === void 0 ? jn : Math.max(1, qn - Date.now()));
-      return await withSensitiveBlanking(
-        async (expression) => {
-          try {
-            let { result: xn, exceptionDetails: Vn } = await this._sendToTarget(
-              `Runtime.evaluate`,
-              { expression, returnByValue: !0 },
-              { timeoutMs: Jn() },
-            );
-            if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
-            return xn.value;
-          } catch (xn) {
-            throw rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
-          }
+    await this.browser.closeTab(this, xn);
+  }
+  async #x() {
+    let { result: xn, exceptionDetails: jn } = await this._sendToTarget(`Runtime.evaluate`, {
+      expression: `globalThis`,
+      serializationOptions: { serialization: `idOnly` },
+    });
+    if (jn) throw Error(formatRuntimeException(jn, `Failed to resolve main world`));
+    if (!xn.objectId) throw Error(`Main world object is not available`);
+    return xn.objectId;
+  }
+  async #S(xn: number) {
+    let jn = await this.resolveSessionId(this.#n),
+      releaseNetwork = acquireNetwork(this.cdp, jn);
+    await releaseNetwork.ready;
+    await new Promise<void>((Vn, qn) => {
+      let Jn = new Set<string>(),
+        Yn: ReturnType<typeof setTimeout> | null = null,
+        Zn: ReturnType<typeof setTimeout> | null = null,
+        Qn = () => {
+          (ti(), ri(), ii(), releaseNetwork(), (Yn &&= (clearTimeout(Yn), null)), (Zn &&= (clearTimeout(Zn), null)));
         },
-        async () => {
-          try {
-            return await this._sendToTarget(`Page.captureScreenshot`, xn, { timeoutMs: Jn() });
-          } catch (xn) {
-            throw rewriteCaptureScreenshotError(xn, jn, Vn);
-          }
+        ei = () => {
+          (Yn && clearTimeout(Yn),
+            Jn.size === 0 &&
+              (Yn = setTimeout(() => {
+                (Qn(), Vn());
+              }, NETWORK_IDLE_MS)));
         },
-      );
-    }
-    async annotatedScreenshot(xn: AnnotatedScreenshotOptions = {}): Promise<AnnotatedScreenshotResult> {
-      return await annotatedScreenshot(this, xn);
-    }
-    async snapshot(xn: SnapshotOptions = {}) {
-      return await takeSnapshot(this.cdp, this.frameManager, xn);
-    }
-    frames() {
-      return this.frameManager
-        .collectDescendantFrames(this.frameManager.mainFrameId)
-        .map(({ frameId: xn }) => new OmOFrame(this, xn));
-    }
-    mainFrame() {
-      let xn = this.frameManager.getFrame(this.frameManager.mainFrameId);
-      if (!xn) throw Error(`Main frame is not available`);
-      return new OmOFrame(this, xn.frameId);
-    }
-    async bringToFront() {
-      ((this.browser.page = this), replPrint(`page is now [${await this.title().catch(() => ``)}](${this.url()})`));
-    }
-    async openPopupUrl(xn: string) {
-      await this.browser.openPopupTab(xn, this.targetId);
-    }
-    get console() {
-      return (this.#t ??= new PageConsole(this));
-    }
-    video() {
-      return this.#w();
-    }
-    viewportSize() {
-      return this.#i ? { ...this.#i } : null;
-    }
-    async refreshViewportSize() {
-      let xn = await this.evaluate(() => ({
-        width: Math.round(globalThis.visualViewport?.width ?? globalThis.innerWidth ?? 0),
-        height: Math.round(globalThis.visualViewport?.height ?? globalThis.innerHeight ?? 0),
-      }));
-      if (xn.width <= 0 || xn.height <= 0) throw Error(`Measured viewport size is invalid: ${JSON.stringify(xn)}`);
-      return ((this.#i = xn), xn);
-    }
-    setCachedViewportSize(xn: ViewportSize | null | undefined) {
-      this.#i = xn ? { ...xn } : null;
-    }
-    async pdf(xn: PdfOptions = {}) {
-      let jn = xn.path ? await this.browser.ensurePath(xn.path, `write`, `page.pdf`) : void 0,
-        Vn = {
-          ...xn,
-          height: formatPdfLength(xn.height),
-          margin: xn.margin
-            ? {
-                bottom: formatPdfLength(xn.margin.bottom),
-                left: formatPdfLength(xn.margin.left),
-                right: formatPdfLength(xn.margin.right),
-                top: formatPdfLength(xn.margin.top),
-              }
-            : void 0,
-          printBackground: xn.printBackground ?? !0,
-          transferMode: `ReturnAsBase64`,
-          width: formatPdfLength(xn.width),
+        ti = this.cdp.on(`Network.requestWillBeSent`, (xn, Vn) => {
+          Vn.sessionId === jn && (xn.request.url.startsWith(`data:`) || Jn.add(xn.requestId));
+        }),
+        ni = (xn: string) => {
+          (Jn.delete(xn), ei());
         },
-        { data: qn } = await this._sendToTarget(`Page.printToPDF`, Vn),
-        Jn = Buffer.from(qn, `base64`);
-      return (jn && (await mkdir(path.dirname(jn), { recursive: !0 }).catch(() => {}), await writeFile(jn, Jn)), Jn);
-    }
-    async close(xn: PageCloseOptions = {}) {
-      this.#closeRequested = !0;
-      for (const sessionId of this.#f()) this.cdp.closeSession?.(sessionId);
-      if (
-        (await this.#w()
-          .stop()
-          .catch(() => {}),
-        xn.runBeforeUnload)
-      ) {
-        let jn = await this.resolveSessionId(this.#n);
-        await this.cdp.send(`Page.close`, void 0, jn).catch(async () => {
-          await this.browser.closeTab(this, xn);
+        ri = this.cdp.on(`Network.loadingFinished`, (xn, Vn) => {
+          Vn.sessionId === jn && ni(xn.requestId);
+        }),
+        ii = this.cdp.on(`Network.loadingFailed`, (xn, Vn) => {
+          Vn.sessionId === jn && ni(xn.requestId);
         });
-        return;
-      }
-      await this.browser.closeTab(this, xn);
+      ((Zn = setTimeout(() => {
+        (Qn(), qn(Error(`Timed out waiting for load state "networkidle"`)));
+      }, xn)),
+        ei());
+    });
+  }
+  async #navigationResponse(trigger: () => Promise<unknown>) {
+    let frameId = this.frameManager.mainFrameId,
+      documents = trackDocumentResponses(this, frameId),
+      offs: CdpUnsubscribe[] = [],
+      timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await documents.ready;
+      let sessionId = await this.resolveSessionId(this.#n),
+        deadline = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(Error(`Timed out waiting for navigation`)), DEFAULT_WAIT_TIMEOUT_MS);
+        }),
+        committed = new Promise<string | null>((resolve) => {
+          offs.push(
+            this.cdp.on(`Page.frameNavigated`, (params, meta) => {
+              meta.sessionId === sessionId && !params.frame.parentId && resolve(params.frame.loaderId);
+            }),
+            this.cdp.on(`Page.navigatedWithinDocument`, (params, meta) => {
+              meta.sessionId === sessionId && params.frameId === frameId && resolve(null);
+            }),
+          );
+        });
+      deadline.catch(() => {});
+      let [, loaderId] = await Promise.race([Promise.all([trigger(), committed]), deadline]);
+      if (!loaderId) return null;
+      // The renderer reports a cross-document commit before the browser activates the new document, and until then Chromium
+      // answers browser-side page commands with "Not attached to an active page". It holds renderer-bound commands until the
+      // navigation finishes, so this reply means the committed document is active.
+      await Promise.race([this.cdp.send(`Page.getFrameTree`, void 0, sessionId), deadline]);
+      return documents.response(loaderId);
+    } finally {
+      clearTimeout(timer);
+      for (let off of offs) off();
+      documents.dispose();
     }
-    async #x() {
-      let { result: xn, exceptionDetails: jn } = await this._sendToTarget(`Runtime.evaluate`, {
-        expression: `globalThis`,
-        serializationOptions: { serialization: `idOnly` },
-      });
-      if (jn) throw Error(formatRuntimeException(jn, `Failed to resolve main world`));
-      if (!xn.objectId) throw Error(`Main world object is not available`);
-      return xn.objectId;
+  }
+  _sendToTarget<M extends string>(xn: M, jn?: object, Vn?: PageSendOptions): Promise<CdpResult<M>>;
+  async _sendToTarget(xn: string, jn?: object, Vn: PageSendOptions = {}): Promise<unknown> {
+    await networkReady(this);
+    if (this.#s) throw Error(`Page ${this.targetId} is disposed`);
+    let { preferredSessionId: qn, ...Jn } = Vn;
+    if (qn !== void 0) {
+      if (!this.frameManager.hasSession(qn))
+        throw Error(`Frame is stale or detached: CDP session ${qn} is unavailable`);
+      return await this.cdp.send(xn, jn, qn, Jn);
     }
-    async #S(xn: number) {
-      let jn = await this.resolveSessionId(this.#n),
-        releaseNetwork = acquireNetwork(this.cdp, jn);
-      await releaseNetwork.ready;
-      await new Promise<void>((Vn, qn) => {
-        let Jn = new Set<string>(),
-          Yn: ReturnType<typeof setTimeout> | null = null,
-          Zn: ReturnType<typeof setTimeout> | null = null,
-          Qn = () => {
-            (ti(), ri(), ii(), releaseNetwork(), (Yn &&= (clearTimeout(Yn), null)), (Zn &&= (clearTimeout(Zn), null)));
-          },
-          ei = () => {
-            (Yn && clearTimeout(Yn),
-              Jn.size === 0 &&
-                (Yn = setTimeout(() => {
-                  (Qn(), Vn());
-                }, NETWORK_IDLE_MS)));
-          },
-          ti = this.cdp.on(`Network.requestWillBeSent`, (xn, Vn) => {
-            Vn.sessionId === jn && (xn.request.url.startsWith(`data:`) || Jn.add(xn.requestId));
-          }),
-          ni = (xn: string) => {
-            (Jn.delete(xn), ei());
-          },
-          ri = this.cdp.on(`Network.loadingFinished`, (xn, Vn) => {
-            Vn.sessionId === jn && ni(xn.requestId);
-          }),
-          ii = this.cdp.on(`Network.loadingFailed`, (xn, Vn) => {
-            Vn.sessionId === jn && ni(xn.requestId);
-          });
-        ((Zn = setTimeout(() => {
-          (Qn(), qn(Error(`Timed out waiting for load state "networkidle"`)));
-        }, xn)),
-          ei());
-      });
-    }
-    async #navigationResponse(trigger: () => Promise<unknown>) {
-      let frameId = this.frameManager.mainFrameId,
-        documents = trackDocumentResponses(this, frameId),
-        offs: CdpUnsubscribe[] = [],
-        timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await documents.ready;
-        let sessionId = await this.resolveSessionId(this.#n),
-          deadline = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(Error(`Timed out waiting for navigation`)), DEFAULT_WAIT_TIMEOUT_MS);
-          }),
-          committed = new Promise<string | null>((resolve) => {
-            offs.push(
-              this.cdp.on(`Page.frameNavigated`, (params, meta) => {
-                meta.sessionId === sessionId && !params.frame.parentId && resolve(params.frame.loaderId);
-              }),
-              this.cdp.on(`Page.navigatedWithinDocument`, (params, meta) => {
-                meta.sessionId === sessionId && params.frameId === frameId && resolve(null);
-              }),
-            );
-          });
-        deadline.catch(() => {});
-        let [, loaderId] = await Promise.race([Promise.all([trigger(), committed]), deadline]);
-        if (!loaderId) return null;
-        // The renderer reports a cross-document commit before the browser activates the new document, and until then Chromium
-        // answers browser-side page commands with "Not attached to an active page". It holds renderer-bound commands until the
-        // navigation finishes, so this reply means the committed document is active.
-        await Promise.race([this.cdp.send(`Page.getFrameTree`, void 0, sessionId), deadline]);
-        return documents.response(loaderId);
-      } finally {
-        clearTimeout(timer);
-        for (let off of offs) off();
-        documents.dispose();
-      }
-    }
-    _sendToTarget<M extends string>(xn: M, jn?: object, Vn?: PageSendOptions): Promise<CdpResult<M>>;
-    async _sendToTarget(xn: string, jn?: object, Vn: PageSendOptions = {}): Promise<unknown> {
-      await networkReady(this);
-      if (this.#s) throw Error(`Page ${this.targetId} is disposed`);
-      let { preferredSessionId: qn, ...Jn } = Vn;
-      if (qn !== void 0) {
-        if (!this.frameManager.hasSession(qn))
-          throw Error(`Frame is stale or detached: CDP session ${qn} is unavailable`);
-        return await this.cdp.send(xn, jn, qn, Jn);
-      }
-      let Yn = await this.resolveSessionId(this.#n);
-      return await this.cdp.send(xn, jn, Yn, Jn);
-    }
-    #w() {
-      return ((this.#o ??= new OmOVideo(this)), this.#o);
-    }
-  };
+    let Yn = await this.resolveSessionId(this.#n);
+    return await this.cdp.send(xn, jn, Yn, Jn);
+  }
+  #w() {
+    return ((this.#o ??= new OmOVideo(this)), this.#o);
+  }
 }
-type OmOPage = InstanceType<typeof OmOPage>;
 var DEFAULT_WAIT_TIMEOUT_MS: number,
   NETWORK_IDLE_MS: number,
   MAX_SCREENSHOT_TEXTURE_SIZE: number,
   FILECHOOSER_OOPIF_FALLBACK_MS: number,
-  OmOPage: ReturnType<typeof createOmOPageClass>,
   init_page: () => void = __esmMin(() => {
     (init_emittery(),
       init_context(),
@@ -7816,8 +7696,7 @@ var DEFAULT_WAIT_TIMEOUT_MS: number,
       (DEFAULT_WAIT_TIMEOUT_MS = 3e4),
       (NETWORK_IDLE_MS = 500),
       (MAX_SCREENSHOT_TEXTURE_SIZE = 16384),
-      (FILECHOOSER_OOPIF_FALLBACK_MS = 2e3),
-      (OmOPage = createOmOPageClass()));
+      (FILECHOOSER_OOPIF_FALLBACK_MS = 2e3));
   });
 
 init_client$6();
