@@ -113,7 +113,9 @@ export const lint = (root: string): Lint => {
   // Batches keep each argv under the OS limit.
   for (let start = 0; start < files.length; start += 2000) {
     const batch = files.slice(start, start + 2000);
-    const result = run(root, join(root, "node_modules/.bin/oxlint"), [
+    const result = run(root, "bun", [
+      "lint",
+      "--no-script",
       "-c",
       CONFIG,
       // No ignore file (.eslintignore, --ignore-path) may hide a tracked file from the count:

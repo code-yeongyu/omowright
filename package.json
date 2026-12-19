@@ -52,9 +52,9 @@
     "typecheck": "bun check --no-script --no-pretty -p tsconfig.json",
     "typecheck:control": "bun scripts/typecheck-control.ts",
     "check": "bun scripts/bsk-protocol.ts --check && bun run typecheck:control && bun run typecheck && bun run lint && bun run fmt:check",
-    "lint": "oxlint --deny-warnings src bin bridge test scripts && bun scripts/lint-ratchet.ts",
+    "lint": "bun lint --no-script --deny-warnings src bin bridge test scripts && bun scripts/lint-ratchet.ts",
     "lint:ratchet:update": "bun scripts/lint-ratchet.ts --update",
-    "lint:fix": "oxlint --fix src bin bridge test scripts",
+    "lint:fix": "bun lint --no-script --fix src bin bridge test scripts",
     "fmt": "bun fmt --no-script --write src bin bridge test scripts",
     "fmt:check": "bun fmt --no-script --check src bin bridge test scripts",
     "format": "bun run fmt",
@@ -68,20 +68,20 @@
     "preversion": "git diff --quiet HEAD --"
   },
   "dependencies": {
-    "ws": "^8.23.0",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "1.4.5",
-    "acorn": "8.19.0",
+    "@types/bun": "1.5.0",
+    "acorn": "8.19.2",
     "gpt-tokenizer": "4.1.2",
     "husky": "9.1.7",
-    "oxc-parser": "0.159.0",
-    "oxlint": "^1.94.0",
-    "typescript-5": "npm:typescript@5.9.3"
+    "oxc-parser": "0.163.0",
+    "oxlint": "^1.98.0",
+    "typescript-5": "npm:typescript@7.1.2"
   },
   "engines": {
-    "bun": ">=1.4",
+    "bun": ">=1.5.0",
     "node": ">=22"
   }
 }
