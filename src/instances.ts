@@ -6,7 +6,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { profileDirFromArgs, terminateChild } from "./browser-process.ts";
-import { managedLaunch } from "./managed-launch.ts";
+import { managedLaunch, withoutManagedArgs } from "./managed-launch.ts";
 import { openConnection } from "./connection.ts";
 import type { BrowserConnection, ConnectOptions } from "./connection.ts";
 import type { DialogPolicy } from "./dialog-policy.ts";
@@ -329,9 +329,15 @@ async function launchNamed(name: string, { root, recordPath, lockPath }: Registr
     throw new TypeError(`connectNamed("${name}") requires browserPath when no healthy instance is registered`);
   }
   const suppliedArgs = [...(options.browserArgs ?? [])];
-  const launch = process.platform === "darwin" ? managedLaunch(suppliedArgs, process.platform, options) : null;
+  // Named launches on macOS are always managed: discard caller-owned profile
+  // and keychain switches before creating the disposable profile.
+  const launch = process.platform === "darwin" ? managedLaunch(withoutManagedArgs(suppliedArgs)) : null;
   const browserArgs = launch?.browserArgs ?? suppliedArgs;
-  const profileDir = options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs);
+  // Managed launches always use the disposable profile they created.
+  // Caller-selected profiles remain meaningful on platforms without managed
+  // launch isolation.
+  const profileDir =
+    launch?.profile ?? (options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs));
   const previousActivePort = await snapshotActivePort(profileDir);
   const child = spawn(
     options.browserPath,

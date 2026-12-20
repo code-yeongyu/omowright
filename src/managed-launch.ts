@@ -2,18 +2,19 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+const MANAGED_ARG = /^--(?:user-data-dir|profile-directory|profile|use-mock-keychain)(?:=|$)/i;
+
 export function assertManagedArgs(
   args: readonly string[],
   options: { profileDir?: string | undefined; userDataDir?: string | undefined; profileName?: string | undefined } = {},
 ) {
-  if (
-    options.profileDir ||
-    options.userDataDir ||
-    options.profileName ||
-    args.some((a) => /^--(?:user-data-dir|profile-directory|profile|use-mock-keychain)(?:=|$)/i.test(a))
-  )
+  if (options.profileDir || options.userDataDir || options.profileName || args.some((a) => MANAGED_ARG.test(a)))
     throw new TypeError("Managed Chromium owns its disposable profile and keychain switches");
 }
+export function withoutManagedArgs(args: readonly string[]): string[] {
+  return args.filter((arg) => !MANAGED_ARG.test(arg));
+}
+
 export function managedLaunch(
   args: readonly string[],
   platform = process.platform,
