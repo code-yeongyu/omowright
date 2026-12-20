@@ -183,7 +183,6 @@ export class PipeCdpClient implements CdpTransport {
     logId,
     dialogPolicy,
     link,
-    managedProfile,
     profileDir,
     userDataDir,
     profileName,
@@ -230,10 +229,10 @@ export class PipeCdpClient implements CdpTransport {
     // bounded tail kept for launch diagnostics.
     const stdio: StdioOptions = ["ignore", "pipe", "pipe", "pipe", "pipe"];
     const managed = process.platform === "darwin" ? managedLaunch(this.#browserArgs) : null;
-    const args = managed?.browserArgs ?? this.#browserArgs;
-    const profileDir = profileDirFromArgs(args);
+    const launchArgs = managed?.browserArgs ?? this.#browserArgs;
+    const profileDir = profileDirFromArgs(launchArgs);
     if (!managed) await reapOrphanedBrowser(profileDir);
-    const child = spawn(this.#browserPath, [...args, "--remote-debugging-pipe"], {
+    const child = spawn(this.#browserPath, [...launchArgs, "--remote-debugging-pipe"], {
       detached: browserSpawnDetached,
       ...this.#spawnOptions,
       stdio,
