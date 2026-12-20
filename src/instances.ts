@@ -6,6 +6,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { profileDirFromArgs, terminateChild } from "./browser-process.ts";
+import { managedLaunch } from "./managed-launch.ts";
 import { openConnection } from "./connection.ts";
 import type { BrowserConnection, ConnectOptions } from "./connection.ts";
 import type { DialogPolicy } from "./dialog-policy.ts";
@@ -323,29 +324,45 @@ async function askBrowserToQuit(connection: BrowserConnection, child: ChildProce
   return quitRequested;
 }
 
+export function prepareNamedLaunch(options: ConnectNamedOptions, platform = process.platform) {
+  const browserArgs = options.browserArgs ?? [];
+  if (platform === "darwin") {
+    const launch = managedLaunch(browserArgs, platform, options);
+    return { browserArgs: launch.browserArgs, profileDir: launch.profile, dispose: launch.dispose };
+  }
+  const profileDir = options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs);
+  return { browserArgs, profileDir, dispose: undefined };
+}
+
 async function launchNamed(name: string, { root, recordPath, lockPath }: RegistryPaths, options: ConnectNamedOptions) {
   if (typeof options.browserPath !== "string" || options.browserPath.length === 0) {
     throw new TypeError(`connectNamed("${name}") requires browserPath when no healthy instance is registered`);
   }
-  const browserArgs = [...(options.browserArgs ?? [])];
-  const profileDir = options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs);
-  const previousActivePort = await snapshotActivePort(profileDir);
-  const child = spawn(
-    options.browserPath,
-    [...browserArgs, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
-    {
-      // A named browser is shared through the registry, so it has to outlive
-      // the process that launched it. On Windows libuv puts every non-detached
-      // child in a kill-on-close job object, which kills the browser the
-      // moment its launcher exits (#90); detached keeps it out of that job
-      // (DETACHED_PROCESS also gives a console-subsystem browser no console).
-      // No windowsHide: it would start a headful browser's window hidden.
-      ...(process.platform === "win32" ? { detached: true } : {}),
-      ...options.spawnOptions,
-      stdio: ["ignore", "ignore", "pipe"],
-    },
-  );
-
+  const { browserArgs, profileDir, dispose } = prepareNamedLaunch(options);
+  let child;
+  let previousActivePort;
+  try {
+    previousActivePort = await snapshotActivePort(profileDir);
+    child = spawn(
+      options.browserPath,
+      [...browserArgs, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
+      {
+        // A named browser is shared through the registry, so it has to outlive
+        // the process that launched it. On Windows libuv puts every non-detached
+        // child in a kill-on-close job object, which kills the browser the
+        // moment its launcher exits (#90); detached keeps it out of that job
+        // (DETACHED_PROCESS also gives a console-subsystem browser no console).
+        // No windowsHide: it would start a headful browser's window hidden.
+        ...(process.platform === "win32" ? { detached: true } : {}),
+        ...options.spawnOptions,
+        stdio: ["ignore", "ignore", "pipe"],
+      },
+    );
+  } catch (error) {
+    dispose?.();
+    throw error;
+  }
+  if (dispose) child.once(child.pid === undefined ? "error" : "exit", dispose);
   let connection: BrowserConnection | undefined;
   try {
     const launchTimeoutMs = options.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS;
