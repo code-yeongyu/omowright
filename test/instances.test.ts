@@ -639,7 +639,7 @@ test("connectNamed replaces a dead-pid record with one launched browser", { time
       registryRoot,
       browserPath: process.execPath,
       browserArgs: [fixture],
-      profileDir,
+      profileDir: process.platform === "darwin" ? undefined : profileDir,
     });
 
     assert.equal((connection.browserProcess?.pid ?? 0) > 0, true);
@@ -650,7 +650,10 @@ test("connectNamed replaces a dead-pid record with one launched browser", { time
     assert.equal(rewritten.pid, connection.browserProcess?.pid);
     assert.notEqual(rewritten.pid, stalePid);
     assert.notEqual(rewritten.endpoint, "http://127.0.0.1:1");
-    assert.equal(rewritten.profileDir, profileDir);
+    if (process.platform === "darwin") {
+      assert.notEqual(rewritten.profileDir, profileDir);
+      await stat(path.join(rewritten.profileDir, "Default", "Preferences"));
+    } else assert.equal(rewritten.profileDir, profileDir);
     assert.equal(rewritten.browserPath, process.execPath);
     await assertOwnerOnly([registryRoot, "directory"], [recordPath, "file"]);
     const launchedPid = pidOf(connection.browserProcess);
@@ -660,6 +663,7 @@ test("connectNamed replaces a dead-pid record with one launched browser", { time
       () => process.kill(launchedPid, 0),
       (error) => readProperty(error, "code") === "ESRCH",
     );
+    if (process.platform === "darwin") await assert.rejects(stat(rewritten.profileDir), { code: "ENOENT" });
     // The launcher took its record down with the browser instead of leaving a
     // dead entry for listInstances to report.
     await assert.rejects(stat(recordPath), (error) => readProperty(error, "code") === "ENOENT");
@@ -1022,6 +1026,13 @@ async function decoyEndpoint() {
   };
 }
 
+// A managed browser starts in a fresh directory; only unmanaged platforms
+// can reuse the prepared profile. Both must discover the child's own port.
+function profileLaunch(profileDir: string, ...args: string[]) {
+  if (process.platform === "darwin") return { browserArgs: [fixture, ...args] };
+  return { profileDir, browserArgs: [fixture, `--user-data-dir=${profileDir}`, ...args] };
+}
+
 // Contract owner: launch endpoint identity (#74). A DevToolsActivePort that was
 // in the profile before the launch belongs to an earlier run or to another
 // browser on that profile (a user's Chrome writes one when remote debugging is
@@ -1040,8 +1051,7 @@ test("connectNamed ignores a DevToolsActivePort left before the launch", async (
     connection = await connectNamed("stale-port", {
       registryRoot,
       browserPath: process.execPath,
-      browserArgs: [fixture, `--user-data-dir=${profileDir}`],
-      profileDir,
+      ...profileLaunch(profileDir),
     });
 
     assert.deepEqual(await connection.listTargets(), [fakeTarget]);
@@ -1116,8 +1126,7 @@ test("connectNamed refuses a launch endpoint that answers as another browser", a
     const error = await connectNamed("foreign-port", {
       registryRoot,
       browserPath: process.execPath,
-      browserArgs: [fixture, `--user-data-dir=${profileDir}`, "--fake-quiet", `--fake-active-port=${decoy.port}`],
-      profileDir,
+      ...profileLaunch(profileDir, "--fake-quiet", `--fake-active-port=${decoy.port}`),
     }).then(
       (attached) => {
         connection = attached;

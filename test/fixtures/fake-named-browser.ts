@@ -107,7 +107,8 @@ process.once("SIGTERM", () => {
 
 function flag(name: string) {
   const prefix = `--${name}=`;
-  return process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+  // Bun places managed switches preceding the fixture script in execArgv.
+  return [...process.execArgv, ...process.argv].find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
 }
 
 // Like Chromium: DevToolsActivePort in the user data dir, then the stderr line.

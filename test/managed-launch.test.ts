@@ -1,33 +1,35 @@
-import { strict as assert } from "node:assert";
-import { stat } from "node:fs/promises";
-import { test } from "bun:test";
-import { assertManagedArgs, managedLaunch } from "../src/managed-launch.ts";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { prepareNamedLaunch } from "../src/instances.ts";
 
-test("managedLaunch adds an owned disposable profile and macOS keychain switch", async () => {
-  const launch = managedLaunch(["--headless"], "darwin");
+test("Darwin named discovery uses the disposable profile passed to Chromium", () => {
+  const launch = prepareNamedLaunch({ browserArgs: ["--headless"] }, "darwin");
   try {
-    assert.match(launch.browserArgs[0] ?? "", /^--user-data-dir=/);
-    assert.equal(launch.browserArgs.includes("--use-mock-keychain"), true);
-    assert.equal(launch.browserArgs.includes("--headless"), true);
-    assert.equal((await stat(launch.profile)).isDirectory(), true);
+    assert.ok(launch.profileDir);
+    assert.deepEqual(launch.browserArgs, [
+      `--user-data-dir=${launch.profileDir}`,
+      "--no-first-run",
+      "--headless",
+      "--use-mock-keychain",
+    ]);
   } finally {
-    launch.dispose();
-    await assert.rejects(stat(launch.profile));
+    launch.dispose?.();
   }
 });
 
-test("managedLaunch keeps Linux arguments isolated without macOS switches", () => {
-  const launch = managedLaunch(["--headless"], "linux");
-  try {
-    assert.match(launch.browserArgs[0] ?? "", /^--user-data-dir=/);
-    assert.equal(launch.browserArgs.includes("--use-mock-keychain"), false);
-  } finally {
-    launch.dispose();
+test("Darwin named launches reject caller profiles and keychain switches", () => {
+  assert.throws(() => prepareNamedLaunch({ profileDir: "caller" }, "darwin"), /Managed Chromium owns/);
+  for (const arg of ["--user-data-dir=caller", "--profile-directory=Default", "--use-mock-keychain"]) {
+    assert.throws(() => prepareNamedLaunch({ browserArgs: [arg] }, "darwin"), /Managed Chromium owns/);
   }
 });
 
-test("managed launches reject caller-owned profile and keychain arguments", () => {
-  assert.throws(() => assertManagedArgs(["--user-data-dir=/tmp/profile"]), /Managed Chromium owns/);
-  assert.throws(() => assertManagedArgs(["--profile-directory=Default"]), /Managed Chromium owns/);
-  assert.throws(() => assertManagedArgs(["--use-mock-keychain"]), /Managed Chromium owns/);
+test("Linux named launches preserve caller arguments and resolve the discovery directory", () => {
+  const browserArgs = ["--user-data-dir=caller", "--headless"];
+  const launch = prepareNamedLaunch({ browserArgs }, "linux");
+  assert.deepEqual(launch.browserArgs, ["--user-data-dir=caller", "--headless"]);
+  assert.equal(launch.profileDir, path.resolve("caller"));
+  assert.equal(launch.dispose, undefined);
+  assert.equal(prepareNamedLaunch({ profileDir: "explicit" }, "linux").profileDir, path.resolve("explicit"));
 });
