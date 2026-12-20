@@ -14,8 +14,12 @@ export function assertManagedArgs(
   )
     throw new TypeError("Managed Chromium owns its disposable profile and keychain switches");
 }
-export function managedLaunch(args: readonly string[], platform = process.platform) {
-  assertManagedArgs(args);
+export function managedLaunch(
+  args: readonly string[],
+  platform = process.platform,
+  options: { profileDir?: string | undefined; userDataDir?: string | undefined; profileName?: string | undefined } = {},
+) {
+  assertManagedArgs(args, options);
   const profile = mkdtempSync(path.join(tmpdir(), "omowright-"));
   chmodSync(profile, 0o700);
   const d = path.join(profile, "Default");
