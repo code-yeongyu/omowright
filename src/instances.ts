@@ -329,7 +329,7 @@ async function launchNamed(name: string, { root, recordPath, lockPath }: Registr
     throw new TypeError(`connectNamed("${name}") requires browserPath when no healthy instance is registered`);
   }
   const suppliedArgs = [...(options.browserArgs ?? [])];
-  const launch = process.platform === "darwin" ? managedLaunch(suppliedArgs) : null;
+  const launch = process.platform === "darwin" ? managedLaunch(suppliedArgs, process.platform, options) : null;
   const browserArgs = launch?.browserArgs ?? suppliedArgs;
   const profileDir = options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs);
   const previousActivePort = await snapshotActivePort(profileDir);
