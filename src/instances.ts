@@ -6,6 +6,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { profileDirFromArgs, terminateChild } from "./browser-process.ts";
+import { managedLaunch } from "./managed-launch.ts";
 import { openConnection } from "./connection.ts";
 import type { BrowserConnection, ConnectOptions } from "./connection.ts";
 import type { DialogPolicy } from "./dialog-policy.ts";
@@ -327,7 +328,9 @@ async function launchNamed(name: string, { root, recordPath, lockPath }: Registr
   if (typeof options.browserPath !== "string" || options.browserPath.length === 0) {
     throw new TypeError(`connectNamed("${name}") requires browserPath when no healthy instance is registered`);
   }
-  const browserArgs = [...(options.browserArgs ?? [])];
+  const suppliedArgs = [...(options.browserArgs ?? [])];
+  const launch = process.platform === "darwin" ? managedLaunch(suppliedArgs) : null;
+  const browserArgs = launch?.browserArgs ?? suppliedArgs;
   const profileDir = options.profileDir ? path.resolve(options.profileDir) : profileDirFromArgs(browserArgs);
   const previousActivePort = await snapshotActivePort(profileDir);
   const child = spawn(

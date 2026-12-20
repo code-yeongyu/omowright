@@ -11,6 +11,7 @@ import {
   writeBrowserPidFile,
 } from "./browser-process.ts";
 import { BrowserConnection } from "./connection.ts";
+import { assertManagedArgs, managedLaunch } from "./managed-launch.ts";
 import { Dialog, answerWithPolicy, normalizeDialogPolicy } from "./dialog-policy.ts";
 import type { DialogOpeningParams, DialogPolicy } from "./dialog-policy.ts";
 import type { CdpCommandErrorDetails } from "./cdp-errors.ts";
@@ -73,6 +74,10 @@ export interface PipeCdpClientOptions {
   readinessTimeoutMs?: number | undefined;
   logId?: string | undefined;
   dialogPolicy?: DialogPolicy | undefined;
+  managedProfile?: boolean;
+  profileDir?: string;
+  userDataDir?: string;
+  profileName?: string;
 }
 
 export interface ConnectPipeOptions extends PipeCdpClientOptions {
@@ -178,8 +183,14 @@ export class PipeCdpClient implements CdpTransport {
     logId,
     dialogPolicy,
     link,
+    managedProfile,
+    profileDir,
+    userDataDir,
+    profileName,
   }: PipeCdpClientOptions) {
     if (!browserPath && !link) throw new TypeError("PipeCdpClient requires browserPath");
+    if (process.platform === "darwin" && !link)
+      assertManagedArgs(browserArgs, { profileDir, userDataDir, profileName });
     this.#browserPath = browserPath ?? "";
     this.#link = link;
     this.#browserArgs = browserArgs;
@@ -218,14 +229,17 @@ export class PipeCdpClient implements CdpTransport {
     // onto the caller's tty (it corrupted the senpi TUI). Pipe + drain into a
     // bounded tail kept for launch diagnostics.
     const stdio: StdioOptions = ["ignore", "pipe", "pipe", "pipe", "pipe"];
-    const profileDir = profileDirFromArgs(this.#browserArgs);
-    await reapOrphanedBrowser(profileDir);
-    const child = spawn(this.#browserPath, [...this.#browserArgs, "--remote-debugging-pipe"], {
+    const managed = process.platform === "darwin" ? managedLaunch(this.#browserArgs) : null;
+    const args = managed?.browserArgs ?? this.#browserArgs;
+    const profileDir = profileDirFromArgs(args);
+    if (!managed) await reapOrphanedBrowser(profileDir);
+    const child = spawn(this.#browserPath, [...args, "--remote-debugging-pipe"], {
       detached: browserSpawnDetached,
       ...this.#spawnOptions,
       stdio,
     });
     this.#child = child;
+    if (managed) child.once("exit", managed.dispose);
     // A spawn that fails (missing or non-executable browserPath) has no pid and
     // emits "error" instead of "spawn"; unheard, that error crashes the caller.
     const spawnFailed = new Promise<Error>((resolve) => child.once("error", resolve));
