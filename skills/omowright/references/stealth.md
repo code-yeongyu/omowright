@@ -1,181 +1,78 @@
-# Stealth — CloakBrowser through OmOWright
+# Stealth: CloakBrowser through OmOWright
 
-CloakBrowser is a stealth Chromium with source-level fingerprint patches (passes
-Cloudflare Turnstile, FingerprintJS, BrowserScan). OmOWright drives its binary
-over the pipe transport — no CDP port, no agent-browser CLI.
+CloakBrowser is a stealth Chromium with source-level fingerprint patches (passes Cloudflare Turnstile, FingerprintJS, BrowserScan). OmOWright drives its binary over the pipe transport: no CDP port and no other CLI. A plain Chromium is faster and enough for most sites; reach for CloakBrowser when the plain path returns a challenge page (Cloudflare "Verify you are human", DataDome, PerimeterX) or empty content.
 
-## Binary discovery
+## Install
 
-```bash
-python3 -c "import cloakbrowser, json; print(cloakbrowser.binary_info()['binary_path'])"
-# -> ~/.cloakbrowser/chromium-<ver>/Chromium.app/Contents/MacOS/Chromium
-```
-
-Not installed: `uv pip install "cloakbrowser==0.5.7"` in a venv, then
-`python -c "import cloakbrowser; cloakbrowser.ensure_binary()"`. The pin is
-deliberate: these docs are written against 0.5.7, and current releases (0.7.1
-on 2026-11-07) ask for a license key on every launch. Moving it is a separate,
-tested change.
-
-## Single-instance rule
-
-CloakBrowser enforces **ONE RUNNING INSTANCE** (Chromium SingletonLock, possibly
-strengthened by source patches). If one is already running, `connectPipe` HANGS
-during early init — the `Browser.getVersion` handshake never answers and
-OmOWright times out.
-
-Use `connectNamed(name, options)` — attach-or-launch under one name, no probe
-ritual. A healthy registered instance is attached over its endpoint; a stale
-record is cleaned up and the browser relaunched; a live pid whose recorded port
-refuses connections, or answers as a different browser, is a reused pid (treated
-as stale), while an endpoint that hangs or answers wrongly fails fast with an
-`unresponsive holder` error naming the holder (name, pid, endpoint). The record
-stores the browser's `webSocketDebuggerUrl` (it carries the browser GUID), and
-an attach happens only when the endpoint still answers with that exact URL. The
-returned `BrowserConnection` supports `newTab()` on both the launch and the
-attach path.
-
-**A named instance is not private.** Naming one replaces the pipe transport with
-a TCP endpoint (`--remote-debugging-address=127.0.0.1 --remote-debugging-port=0`).
-Loopback keeps it off the network, but nothing authenticates it: any process or
-user on this machine can read the registry record (or scan the port) and drive
-the browser — cookies, logged-in sessions, local file reads through CDP.
-Name-less launches keep the pipe and expose no port at all, so use a name only
-on a machine you trust and only when the instance is meant to be shared.
-
-```js
-// given: browserPath, browserArgs, profileDir, registryRoot (each optional)
-const { connectNamed, listInstances } = await import("omowright");
-const browser = await connectNamed("cloak-main", {
-  browserPath, // required only when a launch is needed (connectCloakProfile resolves it)
-  browserArgs,
-  profileDir, // recorded with the instance; used for endpoint discovery
-  registryRoot, // defaults to ~/.local/share/omowright/instances
-});
-const page = await browser.newTab("https://target.com");
-await listInstances();
-// [{ name, pid, endpoint, webSocketDebuggerUrl, profileDir, browserPath,
-//    startedAt, alive, responsive }]
-```
-
-`close()` on the launcher terminates the browser and removes its record; on an
-attached client it only detaches — the instance keeps running for the next
-`connectNamed`. Attaches in one process share one CDP connection per browser
-(Chrome asks to allow remote debugging once per connection): `close()`
-releases your handle and the last release disconnects, so keep one handle
-open across actions instead of attaching per action.
-`connectCloakProfile({ name })` and `omowright-cloak --name <name>` go through
-the same registry: same name, same instance. Without `name` both keep the
-zero-port pipe and never touch the registry.
-
-**Fallback — a nameless CloakBrowser is already running** (launched outside
-OmOWright): probe the legacy endpoint, then attach — do NOT spawn another.
-
-```bash
-curl -s -m 2 http://127.0.0.1:9242/json/version   # Browser info -> an instance is alive
-```
-
-```js
-const { connect } = await import("omowright");
-const browser = await connect("http://127.0.0.1:9242");
-const page = await browser.newTab("https://target.com");
-// ... work ...
-await page.close(); // close only YOUR tab
-```
+`findCloakBrowserPath()` returns the newest build under `~/.cloakbrowser` and throws when none is installed; `CLOAKBROWSER_BIN` names a binary elsewhere. To install one, run `uv pip install "cloakbrowser==0.5.7"` in a venv, then `python -c "import cloakbrowser; cloakbrowser.ensure_binary()"`. The pin is deliberate: these docs are written against 0.5.7, and current releases (0.7.1 on 2026-11-07) ask for a license key on every launch. Moving it is a separate, tested change.
 
 ## Launch
 
 ```js
-const { connectCloakProfile } = await import("omowright");
-const browser = await connectCloakProfile({
-  profileDir: `${process.env.HOME}/.local/share/omowright-cloak`,
+// given: omw (the module SKILL.md loads)
+const browser = await omw.connectCloakProfile({
+  profileDir: `${process.env.HOME}/.local/share/omowright-cloak`, // the default
   fingerprintSeed: 63498, // first use pins it; later runs reuse it and reject a mismatch
+  browserArgs: ["--headless=new"], // leave out for a window
 });
+const page = await browser.newTab("https://target.example");
 ```
 
-CLI equivalent:
-`omowright-cloak --profile "$HOME/.local/share/omowright-cloak" --url https://target.example --once --snapshot`
+`connectBrowser({ allow: ["cloak"], cloak: { browserArgs } })` takes the same options. The CLI equivalent is `omowright-cloak --profile "$HOME/.local/share/omowright-cloak" --url https://target.example --once --snapshot`.
 
-- Omit `--headless` when the WAF is aggressive — headed mode carries stronger
-  trust signals. The patches apply in both modes.
-- Do NOT pass an init-script for `navigator.webdriver` — CloakBrowser patches it
-  at C++ source. `--user-agent` is the only override worth passing.
-- The seed lives in `.omowright-cloak.json` (mode `0600`) and is passed as the
-  same `--fingerprint=<seed>` on every launch. Do not pass `--user-data-dir`,
-  `--fingerprint`, or `--fingerprint-platform` through `browserArgs`; conflicting
-  identity overrides are rejected.
-- The helper uses `connectPipe()` — `connectNamed()` when you pass `name` — so
-  an anonymous launch still has no listening CDP TCP port. One process per
-  profile.
+- On Linux, add `"--no-sandbox"` when the launch fails with Chromium's `No usable sandbox!` (Ubuntu 23.10 and later; CloakBrowser's own launcher always passes it). A machine with no display needs `"--headless=new"`.
+- Leave `--headless` out when the WAF is aggressive: a window carries stronger trust signals. The patches apply in both modes.
+- Do not pass an init script for `navigator.webdriver`: CloakBrowser patches it in its C++ source. `--user-agent` is the only override worth passing.
+- The seed is an identity pin, not a credential. It lives in `.omowright-cloak.json` (mode `0600`) inside the mode-`0700` profile and goes out as `--fingerprint=<seed>` on every launch. `--user-data-dir`, `--fingerprint` and `--fingerprint-platform` in `browserArgs` are rejected.
 
-Verify: `await page.evaluate("navigator.webdriver")` must be `false`. For a full
-check load `https://bot.sannysoft.com` or `https://browserscan.net` and read the
-result panel with a snapshot.
+To verify, `await page.evaluate("navigator.webdriver")` must be `false`. For a full check load `https://bot.sannysoft.com` or `https://browserscan.net` and read the result panel with a snapshot.
+
+## One session, shared by name
+
+CloakBrowser's free build allows one concurrent session. On macOS a second launch hangs in early init until OmOWright times out; on Linux, build 146 ran two profiles side by side (2026-12-21). Either way, reuse the running instance instead of launching another, and give it a name to do so:
+
+```js
+const browser = await omw.connectCloakProfile({ name: "cloak-main", browserArgs: ["--headless=new"] });
+const page = await browser.newTab("https://target.example");
+console.log(await omw.listInstances());
+// [{ name, pid, endpoint, webSocketDebuggerUrl, profileDir, browserPath, startedAt, alive, responsive }]
+```
+
+A name makes the call attach-or-launch. A healthy registered instance is attached. A stale record (a dead pid, a port that refuses, or another browser answering there) is cleaned up and the browser relaunched. An endpoint that hangs fails fast with an `unresponsive holder` error that names the holder. While one named instance is live, launching the same binary on another profile throws `CloakBrowser allows one instance` with the name to reuse. `connectNamed(name, { browserPath, browserArgs, profileDir, registryRoot })` is the same registry for any Chromium (records live under `~/.local/share/omowright/instances`), and `omowright-cloak --name <name>` reaches it from a shell.
+
+`close()` on the launcher terminates the browser and removes its record. On an attached client it only detaches, and the instance keeps running for the next caller. Attaches in one process share one CDP connection per browser, so keep one handle open across actions instead of attaching per action.
+
+**A named instance is not private.** Naming one replaces the pipe with a TCP endpoint on `127.0.0.1`. Loopback keeps it off the network, but nothing authenticates it: any process or user on this machine can read the registry record or scan the port and drive the browser, with its cookies, logged-in sessions and local file reads. A nameless launch keeps the pipe and exposes no port, so use a name only on a machine you trust and only when the instance is meant to be shared.
+
+A CloakBrowser started outside OmOWright with a debugging port has no record. Pass `legacyProbeUrl: "http://127.0.0.1:9242"` (its usual port) with the name: the launch is then refused while that endpoint answers, and the error tells you to attach instead with `omw.connect("http://127.0.0.1:9242")`. Close only the tabs you opened there.
 
 ## Persistent profiles and cookies
 
-Reuse a stable `--user-data-dir` (not a temp dir) to keep logins across runs —
-WAF trust builds with profile age. To import cookies from a real browser profile,
-extract them to JSON and inject with the package helper:
+Reuse one stable profile directory, not a temp dir, to keep logins across runs: WAF trust builds with profile age. To import cookies from a real browser profile, extract them to JSON and inject them:
 
 ```js
-import fs from "node:fs";
-// given: page, cookieFile, url (page: a tab that is still open; the fallback example above closes its own)
-import { injectCookies } from "omowright";
+// given: page, cookieFile, url
+const fs = await import("node:fs");
 const cookies = JSON.parse(await fs.promises.readFile(cookieFile, "utf8"));
-await injectCookies(page, cookies); // sanitize + Network.setCookies
+await omw.injectCookies(page, cookies); // sanitize + Network.setCookies
 await page.goto(url); // cookies apply on navigation
 ```
 
-`injectCookies` drops `expires <= 0`, forces `secure` + root path + url-scoping
-for `__Host-` cookies, drops `SameSite=None` when not secure, and dedupes by
-name+domain — raw exports fail CDP validation without this. Cookie files are
-live secrets: `0600`, never committed, never printed.
+`injectCookies` omits a non-positive `expires`, forces `secure`, the root path and URL scoping for `__Host-` cookies, drops `SameSite=None` when the cookie is not secure, and keeps one cookie per name and domain. Raw exports fail CDP validation without this. Cookie files are live secrets: mode `0600`, never committed, never printed.
 
-## NEVER extract and reuse cookies for Google or 1Password
+Do everything in one browser session: inject, navigate, read, screenshot, in one run. Reuse across runs dies. Grafana rotates its session token per request, so a reused cookie works once and extracting again yields the same dead token; recovery is a fresh login in the source browser, then extract and use at once.
 
-**HARD RULE, LEARNED BY KILLING THE USER'S REAL SESSIONS ON 2026-08-23. VIOLATING
-IT LOGS THE USER OUT OF THEIR OWN BROWSER.**
+## NEVER inject Google or 1Password cookies into another browser
 
-- **Google (any property: youtube.com, google.com, accounts.google.com, mail,
-  drive, ...)** — Google's risk engine detects reuse from a new device
-  fingerprint and **invalidates the session server-side; the source browser is
-  logged out too.** One run succeeds, then the account is signed out everywhere
-  the cookies came from. Not a rotation you can race — a kill. To act as the
-  user on Google, drive the user's own logged-in browser.
-- **1Password web (1password.com)** — sessions are bound to full app state
-  (IndexedDB device keys, SRP session derivation), not cookies. Injection always
-  lands on the sign-in page, from any machine including the same one. There is
-  no cookie-only path in.
-- 1Password direct login does not persist across tabs either: a new tab to
-  my.1password.com asks for the password again. The original logged-in tab stays
-  valid — keep it open and reuse it.
-- 1Password auto-lock extends to 8 hours max (Settings > Security > Auto-lock >
-  8 hours), but closing the browser ALWAYS locks it — hardcoded. Keep the browser
-  running and the tab open.
+This rule was learned by ending the user's real sessions on 2026-08-23.
 
-Cookie extraction + injection stays fine for sites with ordinary session cookies
-(Grafana, internal tools, most SaaS).
+- Google (any property: youtube.com, google.com, accounts.google.com, mail, drive): the risk engine detects the cookies arriving from a new device fingerprint and invalidates the session server-side, so the source browser is logged out too. One run succeeds, then the account is signed out everywhere the cookies came from. It is a kill, not a rotation you can race. To act as the user on Google, drive the user's own logged-in browser.
+- 1Password web (1password.com): sessions are bound to full app state (IndexedDB device keys, SRP session derivation), not to cookies. Injection always lands on the sign-in page, from any machine including the same one. `1password.md` (next to this file) covers working in the vault.
 
-## Session reuse doctrine (ordinary cookie sessions)
-
-Do everything in ONE browser session: inject, navigate, read, screenshot, one
-run. Cross-run reuse dies — Grafana rotates its session token per request, so a
-reused cookie works once and re-extracting yields the same dead token. Recovery
-is a fresh login in the source browser, then extract + use immediately.
+The rule is about a second browser presenting the cookies. Extracting and injecting stays fine for sites with ordinary session cookies (Grafana, internal tools, most SaaS).
 
 ## Chromium cookie decryption notes (macOS)
 
-- Keychain `*- Safe Storage` password -> PBKDF2(`saltysalt`, 1003) ->
-  AES-128-CBC with a 16-space IV; strip the `v10` prefix AND the 32-byte SHA256
-  domain hash prepended to the plaintext.
-- Read from a GUI login session (for example a LaunchAgent), NOT plain SSH — the keychain
-  denies secret reads (`-w`) from non-GUI sessions.
-- A cookie DB in rollback-journal mode (empty `-journal`) needs only the main
-  `Cookies` file copied; a WAL-mode DB needs its `-wal` file copied alongside.
-
-## When stealth is NOT needed
-
-A plain headless shell is faster and sufficient for most sites. Reach for
-CloakBrowser when the plain path returns a challenge page (Cloudflare "Verify
-you are human", DataDome, PerimeterX) or empty content.
+- Keychain `*- Safe Storage` password -> PBKDF2(`saltysalt`, 1003) -> AES-128-CBC with a 16-space IV; strip the `v10` prefix and the 32-byte SHA256 domain hash prepended to the plaintext.
+- Read from a GUI login session (for example a LaunchAgent), not plain SSH: the keychain denies secret reads (`-w`) from non-GUI sessions.
+- A cookie DB in rollback-journal mode (empty `-journal`) needs only the main `Cookies` file copied; a WAL-mode DB needs its `-wal` file copied alongside.
