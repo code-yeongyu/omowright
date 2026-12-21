@@ -58,14 +58,16 @@ function jsBlocks(text: string) {
   return [...text.matchAll(/```(?:js|javascript|ts|typescript)\n([\s\S]*?)```/g)].map(captured);
 }
 
-// Names an example takes from the package: `const { a, b: c } = await import("omowright")`
-// and `import { a, b as c } from "omowright"`.
+// Names an example takes from the package: `const { a, b: c } = await import("omowright")`,
+// `import { a, b as c } from "omowright"`, and, from the module the skill loads once as `omw`,
+// `const { a } = omw` and `omw.a`.
 function importedNames(block: string) {
   const lists = [
     ...block.matchAll(/\{([^{}]*)\}\s*=\s*await import\(\s*["']omowright["']\s*\)/g),
     ...block.matchAll(/import\s*\{([^{}]*)\}\s*from\s*["']omowright["']/g),
+    ...block.matchAll(/\{([^{}]*)\}\s*=\s*omw\b/g),
   ];
-  const names: string[] = [];
+  const names = [...block.matchAll(/\bomw\.([A-Za-z_$][\w$]*)/g)].map(captured);
   for (const list of lists) {
     for (const part of captured(list).split(",")) {
       const name = part.trim().split(/\s*(?::|\bas\b)\s*/)[0];
