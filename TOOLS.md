@@ -583,7 +583,9 @@ marked secret is visible, or mask it via the page's own CSS.
 ## Rules
 
 - Ref ids are virtual: pass them straight to `page.locator('e1')`, never into
-  CSS selectors. Every new snapshot invalidates earlier ref ids. Attached-engine
+  CSS selectors. A ref stays valid while its element stays in the page; one whose
+  element is gone throws `RefStaleError`, and a navigation restarts the numbering.
+  Attached-engine
   refs from `session.observe()` are `@eN` strings for `session.click("@e3")`;
   `bskSnapshot` refs are clicked through `css[ref]`.
 - Raw CDP `page._sendToTarget(method, params)` exists but is an escape hatch;

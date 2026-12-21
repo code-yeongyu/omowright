@@ -1,102 +1,56 @@
 # Eval-kernel integration
 
-The `eval` tool's JS kernel keeps top-level `globalThis` state across cells,
-which makes it the cheapest way to drive OmOWright interactively and in
-parallel. It does not keep child processes alive for you.
+An `eval` tool's JS kernel keeps state between cells, which makes it the cheapest way to drive OmOWright step by step and in parallel. Connect once and keep the module, the browser and the page on `globalThis`: a new connect in every cell throws away the page state and pays the launch again. (omo's kernel also keeps top-level `const` and `let`; `globalThis` works in every kernel.)
 
-**ONLY `globalThis.*` SURVIVES ACROSS CELLS.** Top-level `const`/`let` bindings do
-not; re-import or read from `globalThis` in later cells.
-
-**CONNECT ONCE AND KEEP THE HANDLE ON `globalThis`.** A new connect in every
-cell throws away the page state and pays the launch again.
-
-**WHETHER A BROWSER SPAWNED IN A CELL OUTLIVES IT DEPENDS ON THE HARNESS.**
-Measured both ways: an older eval kernel killed `Bun.spawn` children with
-SIGKILL at cell completion and lost a `connectPipe` browser between two cells;
-omo's kernel kept a `connectPipe` browser and an unawaited `waitForFunction`
-alive across cells (2026-11-26). A `globalThis.omw` handle whose process is gone
-rejects every call, so probe before reuse. Two patterns hold up everywhere:
-
-1. **One cell, whole job.** Connect, act, close in the same cell. Right for any
-   job that fits in one cell's runtime; the parallel lanes below are this shape.
-2. **A browser that must span cells.** Launch it outside the kernel's process
-   tree through the eval tool's background monitor, on a loopback debugging
-   port, and attach with `connect()` (`shell`, `profile`, `omwTools` come from
-   the setup cell below):
-
-```js
-// given: shell, profile, omwTools (all three from the setup cell below)
-await tool.monitor({
-  description: "omowright browser",
-  command: `${shell} --headless --no-first-run --remote-debugging-port=9333 --user-data-dir=${profile} about:blank`,
-});
-globalThis.omw = await omwTools.connect("http://127.0.0.1:9333"); // the port is loopback-only; close the monitor with kill_bash when done
-```
-
-If you'd rather keep `connectPipe`, treat the browser as disposable: start
-every cell with a probe and relaunch on failure.
-
-```js
-try {
-  await globalThis.omw.listTargets();
-} catch {
-  globalThis.omw = await omwTools.connectPipe({
-    browserPath: shell,
-    browserArgs: ["--headless", "--no-first-run", `--user-data-dir=${profile}`],
-    storageRoot: profile,
-  });
-  globalThis.omwPage = await omw.newTab("about:blank");
-}
-```
+Whether a browser launched in a cell outlives it depends on the harness. omo's kernel keeps a `connectPipe` browser and an unawaited wait alive across cells (measured 2026-12-21); an older kernel killed child processes when the cell ended. A handle whose process is gone rejects every call, so later cells start with a probe. A job that fits in one cell connects, acts and closes there, like the parallel lanes below.
 
 ## Setup cell (once per session)
 
-The pipe-launched form. It works for short sessions, but per the rule above the
-process may not outlive this cell; probe it at the top of every later cell (or
-switch to the monitor + `connect()` form).
-
 ```js
-const m = await import("omowright");
+globalThis.omw ??= await import(`${process.env.HOME}/.bun/install/global/node_modules/omowright/dist/index.js`);
 const fs = await import("node:fs");
 const os = await import("node:os");
-const path = await import("node:path");
-const shell = fs
-  .globSync(
-    `${env("HOME")}/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-mac-arm64/chrome-headless-shell`,
-  )
-  .sort()
-  .at(-1);
-const profile = fs.mkdtempSync(path.join(os.tmpdir(), "omowright-eval-"));
-globalThis.omw = await m.connectPipe({
-  browserPath: shell,
-  browserArgs: ["--headless", "--no-first-run", `--user-data-dir=${profile}`],
-  storageRoot: profile,
-});
-globalThis.omwPage = await omw.newTab("about:blank");
-globalThis.omwTools = m;
+globalThis.browserPath = omw.findBrowserBinary() ?? Bun.which("chromium") ?? Bun.which("google-chrome");
+globalThis.profile = fs.mkdtempSync(`${os.tmpdir()}/omowright-eval-`);
+globalThis.browser = await omw.connectPipe({ browserPath, browserArgs: ["--headless", `--user-data-dir=${profile}`] });
+globalThis.page = await browser.newTab("about:blank");
 ```
 
 ## Later cells
 
 ```js
-await omw.listTargets(); // throws if the kernel reaped the browser: rerun setup
-await omwPage.goto("https://example.com");
-console.log(omwTools.compactSnapshot(await omwPage.snapshot()));
-await omwPage.locator("e1").click();
-display(await omwPage.screenshot({ type: "png" })); // display() renders images inline
+await browser.listTargets(); // throws when the browser is gone: run the setup cell again
+await page.goto("https://example.com");
+print(omw.compactSnapshot(await page.snapshot()));
+await page.locator("e1").click();
+display(await page.screenshot({ type: "png" })); // display() renders the image inline
+```
+
+In a harness that kills a cell's child processes, launch the browser outside the kernel instead. Start it under the harness's background monitor on a loopback debugging port, and attach in a later cell, after the monitor reports the `DevTools listening` line:
+
+```js
+await tool.monitor({
+  description: "omowright browser",
+  command: `${browserPath} --headless --remote-debugging-port=9333 --user-data-dir=${profile} about:blank`,
+  filter: "DevTools listening",
+});
+```
+
+```js
+globalThis.browser = await omw.connect("http://127.0.0.1:9333"); // loopback only, but unauthenticated
+globalThis.page = await browser.newTab("about:blank");
 ```
 
 ## Waits that outlast a cell
 
-A cell that awaits a person, a deploy or a slow job is detached by the harness
-(after 30 s in omo) and then holds the kernel: every later cell queues behind
-it. Subscribe the harness watcher first, start the wait without awaiting it, and
-return:
+A cell that awaits a person, a deploy or a slow job is detached by the harness (after 30 s in omo) and then holds the kernel: every later cell queues behind it. Subscribe the harness watcher first, start the wait without awaiting it, and return:
 
 ```js
-const flag = path.join(os.tmpdir(), `omowright-signed-in-${Date.now()}.flag`);
+const fs = await import("node:fs");
+const os = await import("node:os");
+const flag = `${os.tmpdir()}/omowright-signed-in-${Date.now()}.flag`;
 await tool.monitor({ description: "sign-in finished", path: flag, event: "create" });
-globalThis.omwWait = omwPage
+globalThis.pending = page
   .waitForFunction(() => document.querySelector("[data-user]") !== null, undefined, { timeout: 600_000 })
   .then(
     () => fs.writeFileSync(flag, "ok"),
@@ -104,37 +58,26 @@ globalThis.omwWait = omwPage
   );
 ```
 
-The cell returns at once, the kernel stays free for other cells on the same
-`omwPage`, and the file event wakes the turn on success and on timeout alike,
-so a wait never ends silently. Read the flag, then continue from the live page.
-Measured on 2026-11-26: the event arrived as the page state flipped, and a 2 s
-bound reported `WaitForFunctionTimeoutError` at 2004 ms. `tool.monitor` is omo's
-watcher; in another harness use its file or command watch. The same rule covers
-a dev server or a deploy the page depends on: watch it with a command monitor
-that prints one line when it is ready, never with a loop in a cell.
+The cell returns at once, the kernel stays free for other cells on the same `page`, and the file event wakes the turn on success and on timeout alike, so a wait never ends silently. Read the flag, then continue from the live page. `tool.monitor` is omo's watcher; in another harness use its file or command watch. The same rule covers a dev server or a deploy the page depends on: watch it with a command monitor that prints one line when it is ready, never with a loop in a cell.
 
 ## Parallel lanes (research fan-out)
 
-Each lane gets its own browser and profile: no shared state, and the pipe
-transport has no ports to collide on. Every lane connects, acts, and closes
-inside the cell, so the reaping rule never bites.
+Each lane gets its own browser and profile: no shared state, and the pipe transport has no ports to collide on. Every lane connects, acts and closes inside the cell.
 
 ```js
 // given: urls
+const fs = await import("node:fs");
+const os = await import("node:os");
 const results = await parallel(
-  [1, 2, 3].map((i) => async () => {
-    const prof = fs.mkdtempSync(path.join(os.tmpdir(), `omw-lane${i}-`));
-    const br = await omwTools.connectPipe({
-      browserPath: shell,
-      browserArgs: ["--headless", `--user-data-dir=${prof}`],
-      storageRoot: prof,
-    });
+  urls.map((url) => async () => {
+    const lane = fs.mkdtempSync(`${os.tmpdir()}/omowright-lane-`);
+    const br = await omw.connectPipe({ browserPath, browserArgs: ["--headless", `--user-data-dir=${lane}`] });
     try {
-      const p = await br.newTab(urls[i]);
-      return omwTools.compactSnapshot(await p.snapshot());
+      const tab = await br.newTab(url);
+      return omw.compactSnapshot(await tab.snapshot());
     } finally {
       await br.close();
-      fs.rmSync(prof, { recursive: true, force: true });
+      fs.rmSync(lane, { recursive: true, force: true });
     }
   }),
 );
@@ -143,12 +86,11 @@ const results = await parallel(
 ## Cleanup cell
 
 ```js
-await omw.close().catch(() => {}); // no-op if the process is already gone
+const fs = await import("node:fs");
+await browser.close().catch(() => {}); // nothing to do when the process is already gone
 fs.rmSync(profile, { recursive: true, force: true });
-delete globalThis.omw;
-delete globalThis.omwPage;
-delete globalThis.omwTools;
+delete globalThis.browser;
+delete globalThis.page;
 ```
 
-For the monitor-launched form, stop the monitor after `close()` so the profile
-directory isn't in use when you delete it.
+For a monitor-launched browser, stop the monitor after `close()` so the profile directory is not in use when you delete it.
