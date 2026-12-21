@@ -14,7 +14,7 @@
 
 ### Changed
 
-- The agent skill loads the library from the globally installed package (`bun add -g omowright`), is corrected for Linux, and is 10% smaller (#461).
+- The agent skill loads the library from the globally installed package (`bun add -g omowright`), is corrected for Linux, and is 9% smaller (#461).
 
 ## 0.5.2
 
