@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.4
+
+### Fixed
+
+- `findCloakBrowserPath()` finds an installed CloakBrowser on Linux and Windows and picks the newest build by version number (#462).
+- `launchAppBrowser()`, `hostAppBrowser()` and `appBrowserPrerequisites()` use the first catalog browser whose executable is on disk; a leftover profile directory no longer hides an installed browser or sends the launch to a missing path (#464).
+- `page.url()` follows `history.pushState` and hash navigations, so `waitForURL()` and `requestHuman()`'s `until.url` see a single-page app's route change (#466).
+
+### Added
+
+- `findBrowserBinary()` returns the executable of the first installed Chrome-family browser that is on disk, or `null`.
+
+### Changed
+
+- The agent skill loads the library from the globally installed package (`bun add -g omowright`), is corrected for Linux, and is 10% smaller (#461).
+
 ## 0.5.2
 
 ### Changed
