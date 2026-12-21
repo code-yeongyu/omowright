@@ -1169,6 +1169,13 @@ class FrameManager {
             this.ensureInjected(jn.id));
         }),
       ),
+      // history.pushState and hash changes keep the document, so no frameNavigated follows them.
+      this.#c.push(
+        this.#l(`Page.navigatedWithinDocument`, ({ frameId, url }) => {
+          const frame = this.frames.get(frameId);
+          if (frame) frame.url = url;
+        }),
+      ),
       this.#c.push(
         this.#l(`Page.frameDetached`, (xn) => {
           let jn = this.frames.get(xn.frameId);
@@ -6629,6 +6636,9 @@ class OmOPage {
     (this.#u(`Page.frameNavigated`, (xn) => {
       xn.frame.parentId || (this.#r = xn.frame.url);
     }),
+      this.#u(`Page.navigatedWithinDocument`, ({ frameId, url }) => {
+        if (frameId === this.frameManager.mainFrameId) this.#r = url;
+      }),
       this.#u(`Page.loadEventFired`, () => {
         this.events.emit(`load`).catch(jn);
       }),

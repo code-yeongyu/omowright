@@ -253,7 +253,7 @@ To track unreleased changes, install from GitHub instead:
 bun add github:code-yeongyu/omowright
 ```
 
-Bun >= 1.4 is recommended; Node >= 22 is supported. Runtime dependencies are
+Bun >= 1.5 or Node >= 22. Runtime dependencies are
 `ws` and `zod`. OmOWright never downloads a browser: point it at any Chromium,
 Chrome, a Chromium headless shell, or CloakBrowser.
 
