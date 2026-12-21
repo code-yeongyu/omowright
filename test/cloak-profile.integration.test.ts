@@ -43,6 +43,13 @@ try {
 }
 const BROWSER = process.env["CLOAKBROWSER_BIN"] ?? cloakBrowser;
 
+// CloakBrowser's Linux build exits with "No usable sandbox!" where unprivileged user namespaces are restricted
+// (Ubuntu 23.10 and later), and a window needs a display (#470). Any other binary keeps the default launch.
+const launchArgs = (browserPath: string | undefined) =>
+  process.platform === "linux" && browserPath !== undefined && browserPath === cloakBrowser
+    ? ["--no-sandbox", "--headless=new"]
+    : [];
+
 const probe = `(() => ({ webdriver: navigator.webdriver, value: localStorage.getItem("omowright-profile-smoke") }))()`;
 
 // Real renderer ordering: an initial document can become busy between
@@ -58,11 +65,12 @@ test(
     await withSmokeServer(
       async ({ profileDir, url }) => {
         const browserPath = BROWSER ?? process.env["SHELL_BIN"];
-        const first = await connectCloakProfile({ browserPath, profileDir, fingerprintSeed: 31415 });
+        const browserArgs = launchArgs(browserPath);
+        const first = await connectCloakProfile({ browserPath, browserArgs, profileDir, fingerprintSeed: 31415 });
         await first.close();
         let second;
         try {
-          second = await connectCloakProfile({ browserPath, profileDir, commandTimeoutMs: 5000 });
+          second = await connectCloakProfile({ browserPath, browserArgs, profileDir, commandTimeoutMs: 5000 });
           const send = second.cdp.send.bind(second.cdp);
           let earlyNavigation: boolean | undefined;
           second.cdp.send = async <M extends string>(
@@ -116,12 +124,13 @@ test(
   { skip: !BROWSER && "no Chromium binary found", timeout: 60000 },
   async () => {
     await withSmokeServer(async ({ profileDir, url }) => {
-      const first = await connectCloakProfile({ profileDir, fingerprintSeed: 31415 });
+      const browserArgs = launchArgs(BROWSER);
+      const first = await connectCloakProfile({ browserArgs, profileDir, fingerprintSeed: 31415 });
       const firstPage = await first.newTab(url);
       await firstPage.evaluate(`localStorage.setItem("omowright-profile-smoke", "persisted")`);
       await first.close();
 
-      const second = await connectCloakProfile({ profileDir });
+      const second = await connectCloakProfile({ browserArgs, profileDir });
       const secondState = await (await second.newTab(url)).evaluate(probe);
       await second.close();
 
@@ -138,13 +147,19 @@ test(
   { skip: !cloakBrowser && "no CloakBrowser binary installed", timeout: 60000 },
   async () => {
     await withSmokeServer(async ({ profileDir, url }) => {
-      const first = await connectCloakProfile({ browserPath: cloakBrowser, profileDir, fingerprintSeed: 31415 });
+      const browserArgs = launchArgs(cloakBrowser);
+      const first = await connectCloakProfile({
+        browserPath: cloakBrowser,
+        browserArgs,
+        profileDir,
+        fingerprintSeed: 31415,
+      });
       const firstState = await (
         await first.newTab(url)
       ).evaluate(`(() => { localStorage.setItem("omowright-profile-smoke", "persisted"); return ${probe}; })()`);
       await first.close();
 
-      const second = await connectCloakProfile({ browserPath: cloakBrowser, profileDir });
+      const second = await connectCloakProfile({ browserPath: cloakBrowser, browserArgs, profileDir });
       const secondState = await (await second.newTab(url)).evaluate(probe);
       await second.close();
 
