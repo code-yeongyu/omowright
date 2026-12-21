@@ -184,6 +184,23 @@ test("waitForURL waits for a URL matching a Playwright glob, RegExp or URL predi
   });
 });
 
+// Public API contract (#466): page.url() is the address bar's URL, so a route change that keeps the document
+// (history.pushState, a hash change) reaches page.url() and waitForURL like a full navigation does.
+test("waitForURL and page.url() follow a same-document navigation", LIVE, async () => {
+  await withPage("/start", async (page, { base }) => {
+    const routed = page.waitForURL("**/dashboard", { timeout: 5000 });
+    await page.evaluate("history.pushState({}, '', '/dashboard')");
+    await assert.doesNotReject(routed, "pushState");
+    assert.equal(page.url(), `${base}/dashboard`);
+
+    const hashed = page.waitForURL(/#\/settings$/, { timeout: 5000 });
+    await page.evaluate("location.hash = '#/settings'");
+    await assert.doesNotReject(hashed, "hash");
+    assert.equal(page.url(), `${base}/dashboard#/settings`);
+    assert.equal(page.mainFrame().url(), `${base}/dashboard#/settings`);
+  });
+});
+
 // Public API contract (#145): domcontentloaded and load mean the document events, not a readiness heuristic,
 // and the timeout option bounds the wait.
 test("waitForLoadState waits for DOMContentLoaded and the load event", LIVE, async () => {
