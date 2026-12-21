@@ -22,6 +22,7 @@ const FUNCTION_EXPORTS = [
   "bskSnapshot",
   "buildSnapshotExpression",
   "detectBrowsers",
+  "findBrowserBinary",
   "externalExtensionEntry",
   "registerExternalExtension",
   "unregisterExternalExtension",
