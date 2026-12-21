@@ -3,7 +3,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { appResourceReader, type AppResource } from "./app-resource.ts";
-import { detectBrowsers } from "./bsk/browsers.ts";
+import { findBrowserBinary } from "./browser-binary.ts";
 import type { BrowserConnection } from "./connection.ts";
 import {
   browserSpawnDetached,
@@ -85,7 +85,7 @@ function appStateDir(options: AppBrowserOptions): string {
 
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
   if (options.browserPath !== undefined && options.browserPath !== "") return options.browserPath;
-  return detectBrowsers()[0]?.binary ?? null;
+  return findBrowserBinary();
 }
 
 /** Everything that would stop `launchAppBrowser` on this host, as readable lines; empty when it can launch. */
