@@ -1,8 +1,8 @@
 import { randomInt } from "node:crypto";
 import { mkdir, open, readFile, unlink } from "node:fs/promises";
-import { globSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { findCloakBrowserPath } from "./cloak-binary.ts";
 import type { BrowserConnection } from "./connection.ts";
 import { connectNamed, listInstances, withEngineLock } from "./instances.ts";
 import type { ConnectNamedOptions } from "./instances.ts";
@@ -184,19 +184,6 @@ export async function resolveCloakProfile({
       fingerprintSeed: stored,
     }),
   };
-}
-
-export function findCloakBrowserPath({
-  browserRoot = path.join(os.homedir(), ".cloakbrowser"),
-}: { browserRoot?: string | undefined } = {}): string {
-  const candidates = globSync(
-    path.join(path.resolve(browserRoot), "chromium-*", "Chromium.app", "Contents", "MacOS", "Chromium"),
-  ).toSorted();
-  const browserPath = candidates.at(-1);
-  if (!browserPath) {
-    throw new Error(`CloakBrowser binary not found under ${path.resolve(browserRoot)}; set CLOAKBROWSER_BIN`);
-  }
-  return browserPath;
 }
 
 async function assertCloakLaunchClear({

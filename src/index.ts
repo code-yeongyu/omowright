@@ -29,12 +29,8 @@ export type {
   SecretResolverCode,
   SecretResolverHook,
 } from "./fill-secret.ts";
-export {
-  buildCloakBrowserArgs,
-  connectCloakProfile,
-  findCloakBrowserPath,
-  resolveCloakProfile,
-} from "./cloak-profile.ts";
+export { findCloakBrowserPath } from "./cloak-binary.ts";
+export { buildCloakBrowserArgs, connectCloakProfile, resolveCloakProfile } from "./cloak-profile.ts";
 export { compactSnapshot, snapshotTokens, toolSchemas } from "./llm.ts";
 export { createCua } from "./cua.ts";
 export { createCaptcha } from "./captcha.ts";
