@@ -1,6 +1,6 @@
 # Stealth: CloakBrowser through OmOWright
 
-CloakBrowser is a stealth Chromium with source-level fingerprint patches (passes Cloudflare Turnstile, FingerprintJS, BrowserScan). OmOWright drives its binary over the pipe transport: no CDP port and no other CLI. A plain Chromium is faster and enough for most sites; reach for CloakBrowser when the plain path returns a challenge page (Cloudflare "Verify you are human", DataDome, PerimeterX) or empty content.
+CloakBrowser is a stealth Chromium with source-level fingerprint patches (passes Cloudflare Turnstile, FingerprintJS, BrowserScan). OmOWright drives its binary over the pipe transport: no CDP port and no other CLI.
 
 ## Install
 
@@ -76,3 +76,7 @@ The rule is about a second browser presenting the cookies. Extracting and inject
 - Keychain `*- Safe Storage` password -> PBKDF2(`saltysalt`, 1003) -> AES-128-CBC with a 16-space IV; strip the `v10` prefix and the 32-byte SHA256 domain hash prepended to the plaintext.
 - Read from a GUI login session (for example a LaunchAgent), not plain SSH: the keychain denies secret reads (`-w`) from non-GUI sessions.
 - A cookie DB in rollback-journal mode (empty `-journal`) needs only the main `Cookies` file copied; a WAL-mode DB needs its `-wal` file copied alongside.
+
+## When stealth is NOT needed
+
+A plain headless shell is faster and sufficient for most sites. Reach for CloakBrowser when the plain path returns a challenge page (Cloudflare "Verify you are human", DataDome, PerimeterX) or empty content.

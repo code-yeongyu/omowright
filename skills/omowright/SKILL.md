@@ -1,6 +1,6 @@
 ---
 name: omowright
-description: "MUST USE for interactive browser work: scraping, blocked/WAF/JS-rendered pages, logins, the user's logged-in sites and open tabs, extension popups, form filling, screenshots, web QA, CAPTCHA solving (reCAPTCHA, Turnstile, hCaptcha, slider, text OCR). A code library: one connectBrowser() picks the engine, the user's agent browser (Aside, Ego Lite), their own browser through BrowserSkill, or an owned stealth CloakBrowser. Plain webfetch or curl is enough for one static page, and the ulw-research browsing lane runs on ultimate-browsing, not this skill."
+description: "MUST USE for interactive browser work: scraping, blocked/WAF/JS-rendered pages, logins, the user's logged-in sites and open tabs, extension popups, form filling, screenshots, web QA, CAPTCHAs. A code library: a11y snapshots with ref clicks, condition waits, coordinate control, CAPTCHA solving (reCAPTCHA, Turnstile, hCaptcha, slider, text OCR), network snoop, human handoff, and one connectBrowser() that picks the engine: the user's agent browser (Aside, Ego Lite), their own browser through BrowserSkill, or an owned stealth CloakBrowser. The ulw-research browsing lane runs on ultimate-browsing, not this skill."
 ---
 
 # OmOWright
@@ -66,9 +66,9 @@ Nothing follows `goto` or `newTab`: both already wait for content. A required in
 
 ## Owned browser
 
-When the task needs no user session, launch your own. CloakBrowser is the choice for anything that may sit behind a WAF or bot scoring: `connectBrowser({ allow: ["cloak"] })` finds the installed binary and reuses one profile with a pinned fingerprint. Installing it, headless and Linux arguments, named instances and its one-session limit are in `references/stealth.md`.
+When omowright owns the browser, use the CloakBrowser binary, not a plain headless shell: most real targets sit behind WAFs or bot scoring, and CloakBrowser's source-level fingerprint patches (Cloudflare Turnstile, FingerprintJS, BrowserScan) make it the safe choice. `connectBrowser({ allow: ["cloak"] })` finds the installed binary and reuses one profile with a pinned fingerprint. Installing it, headless and Linux arguments, named instances and its one-session limit are in `references/stealth.md`.
 
-A plain Chromium is faster and enough for local pages and open sites. Take the binary from code, never from a guessed path:
+A plain Chromium is the speed fallback for local pages and open sites. Take the binary from code, never from a guessed path:
 
 ```js
 const fs = await import("node:fs");
@@ -174,3 +174,7 @@ STOP WHEN the page is past the challenge, or all strategies are exhausted -
 then report which failed and the browser-log evidence.
 DELIVERABLE: post-solve snapshot tree + screenshot path.`)
 ```
+
+## Choosing this over everything else
+
+Plain `webfetch`/`curl` is fine for one static page. The moment a page needs JS, interaction, login, screenshots, CAPTCHAs, or WAF bypass, use this skill rather than ultimate-browsing: one library covers tiers 1-2 with a persistent browser, smaller snapshots, and no agent-browser/CloakBrowser CLI plumbing.
