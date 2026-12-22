@@ -23,14 +23,14 @@ jobs:
     # About 2x this job's p95 over 150 PR runs (564 s, #320): a regression fails loudly instead of creeping.
     timeout-minutes: 19
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -58,7 +58,7 @@ jobs:
       # Per-file durations from the latest run on main: --parallel starts the slowest files first. Runs on main
       # record a fresh copy; pull requests only read it. A missing record only loses the ordering.
       - name: Restore test timings
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bun-test-timings.json
           key: bun-test-timings-${{ runner.os }}-${{ github.run_id }}
@@ -75,7 +75,7 @@ jobs:
 
       - name: Save test timings
         if: github.event_name != 'pull_request' && success()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bun-test-timings.json
           key: bun-test-timings-${{ runner.os }}-${{ github.run_id }}
@@ -105,14 +105,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 19
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -189,11 +189,11 @@ jobs:
     # About 2x this job's p95 over 150 PR runs (78 s, #320).
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: bun install --frozen-lockfile
@@ -215,14 +215,14 @@ jobs:
     # About 2x this job's p95 over 150 PR runs (580 s, #320).
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: "1.5.0"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
@@ -232,7 +232,7 @@ jobs:
       # A pinned release (checksum-verified) kept in the Actions cache: choco took 23 s at p50 on every run.
       - name: Restore ffmpeg
         id: ffmpeg-cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ffmpeg
           key: ffmpeg-9.1-essentials-win64-b9bbbb3a
@@ -266,7 +266,7 @@ jobs:
       # Per-file durations from the latest run on main: --parallel starts the slowest files first. Runs on main
       # record a fresh copy; pull requests only read it. A missing record only loses the ordering.
       - name: Restore test timings
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bun-test-timings.json
           key: bun-test-timings-${{ runner.os }}-${{ github.run_id }}
@@ -283,7 +283,7 @@ jobs:
 
       - name: Save test timings
         if: github.event_name != 'pull_request' && success()
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bun-test-timings.json
           key: bun-test-timings-${{ runner.os }}-${{ github.run_id }}
