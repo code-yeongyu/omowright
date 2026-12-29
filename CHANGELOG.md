@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs the package's pinned Chrome for Testing 159.0.8154.112 build into `dir` and returns `{ path, version }` for `browserPath`. Partial downloads resume with Range and ETag and Content-Range checks, size and SHA-256 are verified before unpacking, symlinks, executable bits and the macOS app signature are preserved, the finished browser appears by atomic rename, concurrent callers share the package lock, and `onProgress` reports downloading, checking, unpacking and done states at most about four times per second. A pinned browser gets no updates by itself; a new version comes with a new version of this package.
+
 ### Changed
 
 - `page.setViewportSize()`, `repinViewport()` and the `desktop-1440` preset keep the display's pixel ratio instead of forcing 1. Cross-origin frames and clicks at their reported coordinates stay consistent with the page's scale. On a 2× display, screenshots of a requested size and of `desktop-1440` have twice the CSS dimensions; at 1× they are unchanged. Phone and tablet presets keep their fixed scales.

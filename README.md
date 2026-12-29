@@ -348,6 +348,63 @@ await hosted.close();
 - If anything fails after the browser started, it is quit before the call
   rejects; no browser outlives a failed `hostAppBrowser`.
 
+## Pinned browser (Chrome for Testing)
+
+An application that keeps a long-lived browser profile can install a fixed
+Chrome for Testing build once and pass its executable as `browserPath`:
+
+```js
+import { ensurePinnedBrowser, launchAppBrowser } from "omowright";
+
+const { path: browserPath, version } = await ensurePinnedBrowser({
+  dir: "/path/to/browser-store",
+  onProgress: (state) => console.log(state.phase, state.received, state.total, state.resumed),
+});
+const app = await launchAppBrowser({ dir: "/path/to/app-state", browserPath });
+console.log(version, app.page.url());
+await app.close();
+```
+
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs Chrome for
+  Testing 159.0.8154.112 from its official address
+  (`https://storage.googleapis.com/chrome-for-testing-public/`) into `dir` and
+  resolves `{ path, version }`. The version, address, byte size and SHA-256 for
+  every supported platform are constants in the package. A platform without an
+  entry fails with a clear error.
+- A pinned browser gets no updates by itself; a new version comes with a new
+  version of this package. `findBrowserBinary()`, `detectBrowsers()` and the
+  default browser choice are unchanged: pass `path` as `browserPath` to
+  `launchAppBrowser()` or `hostAppBrowser()` to use it, and the person's own
+  browser stays reachable when no `browserPath` is given.
+- An already complete install returns at once without network access.
+- Downloads resume after an interruption, including after the program ended:
+  the partial archive lives in `dir` beside its saved ETag, and a Range request
+  sends `If-Range`. Every 206 response must match the saved ETag and its
+  Content-Range start and total; a changed file, a mismatched or missing ETag,
+  a bad range, HTTP 416 or a plain 200 restarts from zero. Retries are bounded
+  with growing pauses, a stalled connection is detected and retried, and there
+  is no total time limit for a slow download that keeps progressing.
+- The archive's byte size and SHA-256 are checked before anything is unpacked;
+  a mismatch deletes the archive and fails plainly without retrying. The
+  finished browser appears by an atomic rename, and the archive is removed
+  after success.
+- Unpacking keeps symlinks, executable bits and the macOS app's code signature
+  (`/usr/bin/ditto` with an argument array; Windows `tar.exe` by absolute path
+  under `SystemRoot`; Linux built-in ZIP extraction without an extra package).
+  Archive entries that try to leave the target folder, including symlinks that
+  escape or are written through, are rejected before extraction.
+- Concurrent callers serialize through the package lock: one downloads, the
+  others wait and return the same result, or take over if the first exited.
+- Folders are mode `0700`. Free disk space for the archive plus the unpacked
+  browser (about 620 MB) is checked first and reported when insufficient.
+- `onProgress` receives machine-readable states
+  `{ product: "chrome-for-testing", version, phase: "downloading" | "checking" | "unpacking" | "done", received, total, resumed }`,
+  with byte updates throttled to about four per second and phase changes
+  delivered as they happen. Aborting `signal` stops cleanly and keeps the
+  partial file for the next call.
+- Only the fixed HTTPS address is used; redirects are refused. Proxy settings
+  are left to the runtime, as elsewhere in the package.
+
 ## Development
 
 ```bash
