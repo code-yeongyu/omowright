@@ -115,12 +115,16 @@ export class AgentTabManager {
       { capability: CAPABILITY },
     );
     const targetId = result.targetId;
-    // CloakBrowser headless defers renderer startup for background targets until
-    // activation; activating before attach avoids Page.enable timing out.
-    if (await this.#isHeadless()) await this.#connection.cdp.send("Target.activateTarget", { targetId });
-    // Finish session/domain setup on a stable document before starting a
-    // navigation that can replace the renderer or its execution contexts.
-    const tab = await this.adopt(targetId, options);
+    let tab: AgentTabView;
+    try {
+      // Headless Chromium can defer renderer startup until the target is active.
+      if (await this.#isHeadless()) await this.#connection.cdp.send("Target.activateTarget", { targetId });
+      tab = await this.adopt(targetId, options);
+    } catch (error) {
+      // Only create() knows that this target didn't belong to the caller.
+      await this.#connection.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      throw error;
+    }
     if (tab.page === null) throw new TypeError(`Target ${targetId} is still being adopted`);
     if (url !== "about:blank") await tab.page.goto(url);
     return Object.freeze({ ...tab, page: tab.page });
@@ -165,7 +169,7 @@ export class AgentTabManager {
       };
       return this.#public(record, page);
     } catch (error) {
-      await this.#connection.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      this.#destroyed(targetId);
       throw error;
     }
   }

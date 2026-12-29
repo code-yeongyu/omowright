@@ -38,8 +38,15 @@ on returned objects. Those are not independently registered kernel tools.
 ### Runtime reference
 
 - `newTab(url)` — open a tab, waits for interactivity, returns page.
+  A headed page follows its window's size and pixel ratio. Recheck saved coordinates
+  after a resize. For a fixed screenshot size use `await page.setViewportSize({ width: 1440, height: 900 })`
+  before capture. Headless agent tabs still default to 1440×900 at 1×.
 - `listTargets()` — list open tabs (id, type, url, title).
+  A fresh headed launch may have no page targets. Call `newTab(url)` instead of
+  assuming a startup tab exists.
 - `attachPage(targetId)` — attach an existing tab.
+- `await page.bringToFront()` — activate this tab and raise its window. It can
+  reject if the page is gone or the browser refuses activation.
 - `page.goto(url, { waitUntil? }?)` — navigate; resolves when interactive by default with the main-frame
   document response (the final hop after redirects), or `null` for a
   same-document navigation such as a `#hash` change. `page.reload()`,

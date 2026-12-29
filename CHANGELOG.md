@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Headed pages use the window's size and pixel ratio by default. Screenshots may have different dimensions, and saved coordinates may no longer match. Headless pages keep the 1440×900 default. Set an explicit viewport for fixed-size captures (#475).
+- A headed launch without a requested startup page no longer opens an extra blank window. `listTargets()` may be empty until you call `newTab()`.
+- `page.bringToFront()` now asks the browser to raise the window and can reject if activation fails.
+
 ## 0.5.4
 
 ### Fixed

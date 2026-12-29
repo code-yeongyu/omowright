@@ -162,6 +162,21 @@ test("an explicit desktop size is not the native headed default", async () => {
   assert.deepEqual(c.page.viewport, DEFAULT_AGENT_VIEWPORT);
 });
 
+test("failed viewport measurement leaves a supplied tab open and closes only a newly created tab", async () => {
+  const c = connection({ headless: false });
+  const tabs = createAgentTabs(c.connection);
+  c.page.refreshViewportSize = async () => {
+    throw Error("Measured viewport size is invalid: 0x0");
+  };
+  await assert.rejects(tabs.adopt("existing"), /0x0/);
+  assert.equal(tabs.get("existing"), null);
+  await assert.rejects(tabs.create(), /0x0/);
+  assert.deepEqual(
+    c.cdp.calls.filter((call) => call.method === "Target.closeTarget").map((call) => call.params),
+    [{ targetId: "owned" }],
+  );
+});
+
 // Public parity (#272): a concurrent adopt exposes the owned, unattached tab;
 // ordinary create/adopt tests only observe the completed attachment.
 test("concurrent adoption returns the owned tab view before attachment completes", async () => {

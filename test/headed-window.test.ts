@@ -5,7 +5,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { createAgentTabs, launchAppBrowser, type AppBrowser } from "../src/index.ts";
+import {
+  BrowserConnection,
+  createAgentTabs,
+  hostAppBrowser,
+  launchAppBrowser,
+  PipeCdpClient,
+  type AppBrowser,
+} from "../src/index.ts";
 import { waitUntil } from "./fixtures/oopif-harness.ts";
 import { removeTreeSync } from "./fixtures/remove-tree.ts";
 
@@ -55,6 +62,32 @@ test("the first headed page is the only page, with no idle startup window", { sk
       [page.targetId],
     );
   });
+});
+
+test("a hosted pipe leaves the first window to its caller", { skip }, async () => {
+  assert.ok(fixture);
+  const host = await hostAppBrowser({
+    dir: join(fixture.dir, "hosted"),
+    browserPath,
+    env: { ...env, ...fixture.app.display.env },
+  });
+  const connection = new BrowserConnection(
+    new PipeCdpClient({
+      link: async () => ({ ...host.pipe, exited: host.exited, headless: false, close: host.close }),
+    }),
+  );
+  try {
+    await connection.initialize();
+    const page = await connection.newTab();
+    const pages = (await connection.listTargets()).filter((target) => target.type === "page");
+    assert.deepEqual(
+      pages.map((target) => target.id),
+      [page.targetId],
+    );
+  } finally {
+    await connection.close();
+    await host.close();
+  }
 });
 
 test("the page and tab manager track a native window resize", { skip }, async () => {
