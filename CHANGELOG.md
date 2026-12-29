@@ -15,6 +15,7 @@
 ### Fixed
 
 - `launchAppBrowser()` on macOS launches its own persistent application profile instead of being refused as a managed browser, and keeps that profile across `close()` and the next start. `launchAppBrowser()` and `hostAppBrowser()` add one `--use-mock-keychain` switch for application-owned profiles, headed or headless; other macOS launches still require a disposable profile and refuse caller-owned profiles or keychain switches.
+- `launchAppBrowser()` waits up to 60 s for the browser on macOS, where the first start of a new or updated browser can take longer than 10 s. `readinessTimeoutMs` sets another limit; a browser that exits still fails the launch at once.
 - `close()` on a pipe connection and `hostAppBrowser()` gives the browser its quit grace after `Browser.close` before `SIGTERM`, then a bounded signal grace before `SIGKILL`. A last-moment cookie write is kept, and a browser that ignores the quit request still ends within the grace times.
 
 ## 0.6.0
