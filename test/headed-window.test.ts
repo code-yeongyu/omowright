@@ -277,7 +277,12 @@ test("a named scale stays exact and clearing emulation returns to the window's s
       height: 900,
       dpr: 2,
     });
+    // Chrome answers the clear before the page has its window's size again: subscribe first, then wait for the event.
+    await page.evaluate(() => {
+      Reflect.set(globalThis, "resized", new Promise((done) => addEventListener("resize", done, { once: true })));
+    });
     await emulate(page, null);
+    await page.evaluate(() => Reflect.get(globalThis, "resized"));
     assert.deepEqual(
       await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })),
       native,
