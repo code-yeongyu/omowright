@@ -9,7 +9,9 @@
 
 ### Changed
 
-- On macOS, an application profile folder is checked and marked as excluded from backups at every start. If marking fails, the browser still starts and one warning per folder says it may be included in backups. Crash state for application-owned profiles is kept in a `crashpad` folder beside the profile.
+- An application profile folder that already exists must be a real folder of the same user with mode `0700`; otherwise `launchAppBrowser()` and `hostAppBrowser()` fail and say what to change.
+- On macOS, cookies in an application profile are encrypted with a fixed key: the folder's permissions and its exclusion from backups protect them.
+- On macOS, the profile and the `crashpad` folder beside it are excluded from backups at every start. If that fails, the browser still starts and one warning says they may be included in backups.
 
 ## 0.6.0
 

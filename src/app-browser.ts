@@ -21,7 +21,6 @@ import {
 } from "./internal-capability.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
-import { restrictToOwner } from "./owner-only.ts";
 import { connectPipe } from "./pipe.ts";
 import { displayPrerequisite, startDisplay, type AppDisplay } from "./virtual-display.ts";
 
@@ -92,6 +91,20 @@ function appStateDir(options: AppBrowserOptions): string {
   return join(options.dir, "profiles", name);
 }
 
+/** mkdir leaves an existing folder as it is, so one that others may enter, a link and another user's folder are refused. */
+function assertOwnerOnlyFolder(folder: string): void {
+  if (process.platform === "win32") return;
+  const found = lstatSync(folder);
+  const problem = !found.isDirectory()
+    ? "is not a real folder"
+    : found.uid !== process.getuid?.()
+      ? "belongs to another user"
+      : (found.mode & 0o777) !== 0o700
+        ? `has mode ${(found.mode & 0o777).toString(8).padStart(4, "0")} instead of 0700; run chmod 700 on it if it is yours`
+        : null;
+  if (problem) throw new Error(`the app profile folder ${folder} ${problem}`);
+}
+
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
   if (options.browserPath !== undefined && options.browserPath !== "") return options.browserPath;
   return findBrowserBinary();
@@ -143,8 +156,7 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   const dir = appStateDir(options);
   const profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
-  // mkdir leaves an existing folder as it is. Another owner's folder cannot be closed, so the launch fails there.
-  if (process.platform !== "win32") await restrictToOwner(profile, "directory");
+  assertOwnerOnlyFolder(profile);
   let browserEnv = env;
   if (platform === "darwin") {
     const crashDumps = join(dir, "crashpad");
@@ -167,7 +179,9 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   try {
     if (lock) await probeOnce(lockPath);
     const exclusionRunner = options[backupExclusionRunnerCapability];
-    await ensureBackupExcluded(profile, exclusionRunner ? { platform, run: exclusionRunner } : { platform });
+    // A named profile owns its whole folder. Without a name `dir` is the caller's and may hold other data.
+    const kept = options.profileName === undefined ? [profile, join(dir, "crashpad")] : [dir];
+    await ensureBackupExcluded(dir, kept, exclusionRunner ? { platform, run: exclusionRunner } : { platform });
     if (options.blockExternalApps !== false) blockExternalApps(profile);
     display =
       options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });

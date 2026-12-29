@@ -51,7 +51,7 @@ test("backup exclusion marks the profile with tmutil addexclusion and reads it b
     }
     throw new Error("unexpected command");
   };
-  await ensureBackupExcluded(input, {
+  await ensureBackupExcluded(root, [input], {
     platform: "darwin",
     run,
     warn: () => assert.fail("unexpected warning"),
@@ -73,7 +73,7 @@ for (const platform of ["linux", "win32"] as const) {
     const root = tempDir(t);
     const profile = profileDir(root);
     let calls = 0;
-    await ensureBackupExcluded(profile, {
+    await ensureBackupExcluded(root, [profile], {
       platform,
       run: async () => {
         calls += 1;
@@ -104,8 +104,8 @@ test("a failed backup exclusion retries each start and warns once per folder", a
     run,
     warn: (line: string) => warnings.push(line),
   };
-  await ensureBackupExcluded(profile, options);
-  await ensureBackupExcluded(profile, options);
+  await ensureBackupExcluded(root, [profile], options);
+  await ensureBackupExcluded(root, [profile], options);
   assert.equal(checks, 2);
   assert.equal(marks, 2);
   assert.equal(warnings.length, 1);
@@ -138,13 +138,13 @@ test("a later exclusion success clears the warning marker and a third start does
     run,
     warn: (line: string) => warnings.push(line),
   };
-  await ensureBackupExcluded(profile, options);
+  await ensureBackupExcluded(root, [profile], options);
   failing = false;
-  await ensureBackupExcluded(profile, options);
+  await ensureBackupExcluded(root, [profile], options);
   assert.equal(marks, 2);
   assert.equal(excluded, true);
   assert.deepEqual(readdirSync(root), ["profile"]);
-  await ensureBackupExcluded(profile, options);
+  await ensureBackupExcluded(root, [profile], options);
   assert.equal(marks, 2);
   assert.equal(warnings.length, 1);
 });
@@ -157,7 +157,7 @@ test("an already excluded profile runs no marking command", async (t) => {
     calls.push(command.args[0] ?? "");
     return { stdout: `[Excluded] ${profile}\n` };
   };
-  await ensureBackupExcluded(profile, {
+  await ensureBackupExcluded(root, [profile], {
     platform: "darwin",
     run,
     warn: () => assert.fail("unexpected warning"),
@@ -243,3 +243,24 @@ test(
     assert.equal(warnings.length, 1);
   },
 );
+
+test("every folder is excluded, and the warning names only the one that is not", async (t) => {
+  const root = tempDir(t);
+  const profile = profileDir(root);
+  const crashpad = path.join(root, "crashpad");
+  mkdirSync(crashpad);
+  const marked = new Set<string>();
+  const warnings: string[] = [];
+  await ensureBackupExcluded(root, [profile, crashpad], {
+    platform: "darwin",
+    run: async ({ args }) => {
+      const [verb, folder = ""] = args;
+      if (verb === "addexclusion" && folder === profile) marked.add(folder);
+      return { stdout: `${marked.has(folder) ? "[Excluded]" : "[Included]"} ${folder}\n` };
+    },
+    warn: (line) => warnings.push(line),
+  });
+  assert.deepEqual([...marked], [profile]);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0]?.includes(crashpad) && !warnings[0].includes(profile), warnings[0]);
+});
