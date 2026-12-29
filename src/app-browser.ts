@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { lstatSync, mkdirSync } from "node:fs";
+import { lstatSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { appResourceReader, type AppResource } from "./app-resource.ts";
@@ -16,6 +16,7 @@ import { blockExternalApps } from "./external-apps.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
 import { connectPipe } from "./pipe.ts";
+import { assertNotSynced, closeToOthers, excludeFromTimeMachine } from "./profile-privacy.ts";
 import { displayPrerequisite, startDisplay, type AppDisplay } from "./virtual-display.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -26,6 +27,11 @@ export interface AppBrowserOptions {
   readonly dir: string;
   /** Explicit app-owned subprofile. Omitting it keeps the existing `<dir>/profile` layout. */
   readonly profileName?: string;
+  /**
+   * For a named profile that keeps a person's sign-ins: only this user can open its folder, also when it existed with
+   * wider rights; it is left out of Time Machine; and a place in a synced folder is refused. Default false.
+   */
+  readonly keepPrivate?: boolean;
   /** Exact resource URLs the host permits this app to read with its browser session. Default: none. */
   readonly readableUrls?: readonly string[];
   /** The Chromium-family binary to run; else the first installed Chrome-family browser. */
@@ -59,13 +65,21 @@ export class NoBrowserError extends Error {
   override readonly name = "NoBrowserError";
 }
 
+const LOCK_NAME = "app-profile.flock";
 const NO_BROWSER = "Chrome or Chromium is not installed; install one or pass browserPath";
 
-function appStateDir(options: AppBrowserOptions): string {
-  if (options.profileName === undefined) return options.dir;
-  const name = options.profileName;
+function assertProfileName(name: string) {
   if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name))
     throw new TypeError("profileName must be a portable lowercase directory name (1-64 characters)");
+}
+
+function appStateDir(options: AppBrowserOptions): string {
+  if (options.profileName === undefined) {
+    if (options.keepPrivate) throw new TypeError("keepPrivate needs a profileName");
+    return options.dir;
+  }
+  const name = options.profileName;
+  assertProfileName(name);
   if (
     options.browserArgs?.some((arg) =>
       /^--(?:user-data-dir|profile-directory|remote-debugging-port|remote-debugging-address)(?:=|$)/i.test(arg),
@@ -81,7 +95,35 @@ function appStateDir(options: AppBrowserOptions): string {
       throw new TypeError("named app profile path must contain only directories");
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
-  return join(options.dir, "profiles", name);
+  const state = join(options.dir, "profiles", name);
+  if (options.keepPrivate) {
+    assertNotSynced(state);
+    closeToOthers(state);
+    if ((options.platform ?? process.platform) === "darwin") excludeFromTimeMachine(state);
+  }
+  return state;
+}
+
+/**
+ * Deletes a named profile with its sign-ins and cache. False when a browser has it open: nothing is deleted then.
+ * A profile that does not exist counts as deleted.
+ */
+export async function deleteAppProfile(options: {
+  readonly dir: string;
+  readonly profileName: string;
+}): Promise<boolean> {
+  assertProfileName(options.profileName);
+  const state = join(options.dir, "profiles", options.profileName);
+  if (!lstatSync(state, { throwIfNoEntry: false })) return true;
+  const lock = await tryAcquire(join(state, LOCK_NAME));
+  if (lock === null) return false;
+  try {
+    rmSync(join(state, "profile"), { recursive: true, force: true });
+  } finally {
+    await lock.release();
+  }
+  rmSync(state, { recursive: true, force: true });
+  return true;
 }
 
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
@@ -132,7 +174,7 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   const browserPath = browserPathOf(options);
   if (browserPath === null) throw new NoBrowserError(NO_BROWSER);
-  const lockPath = join(dir, "app-profile.flock");
+  const lockPath = join(dir, LOCK_NAME);
   const lock = options.profileName === undefined ? undefined : await tryAcquire(lockPath);
   if (lock === null) throw new Error("The selected app profile is already open");
   let display: AppDisplay | undefined;

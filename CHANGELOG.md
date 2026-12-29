@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `launchAppBrowser({ profileName, keepPrivate: true })` protects a profile that keeps a person's sign-ins: only this user can open its folder, it is left out of Time Machine, and a place in a synced folder is refused.
+- `deleteAppProfile({ dir, profileName })` deletes a named profile with its sign-ins and cache, and answers `false` while a browser has it open.
+
+## 0.6.0
+
 ### Changed
 
 - `page.setViewportSize()`, `repinViewport()` and the `desktop-1440` preset keep the display's pixel ratio instead of forcing 1. Cross-origin frames and clicks at their reported coordinates stay consistent with the page's scale. On a 2× display, screenshots of a requested size and of `desktop-1440` have twice the CSS dimensions; at 1× they are unchanged. Phone and tablet presets keep their fixed scales.
