@@ -7519,7 +7519,10 @@ class OmOPage {
     return new OmOFrame(this, xn.frameId);
   }
   async bringToFront() {
-    ((this.browser.page = this), replPrint(`page is now [${await this.title().catch(() => ``)}](${this.url()})`));
+    if (this.#s) throw Error(`Page ${this.targetId} is disposed`);
+    await this.cdp.send("Target.activateTarget", { targetId: this.targetId });
+    this.browser.page = this;
+    replPrint(`page is now [${await this.title().catch(() => ``)}](${this.url()})`);
   }
   async openPopupUrl(xn: string) {
     await this.browser.openPopupTab(xn, this.targetId);

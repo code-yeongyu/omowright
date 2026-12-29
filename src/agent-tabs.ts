@@ -1,6 +1,5 @@
 import { DEFAULT_AGENT_VIEWPORT, repinViewport } from "./viewport.ts";
 import { emulatedDevice } from "./emulate.ts";
-import type { DevicePreset } from "./emulate.ts";
 import type { ViewportSize } from "./viewport.ts";
 import { targetCreationCapability } from "./internal-capability.ts";
 import type { BrowserConnection } from "./connection.ts";
@@ -49,8 +48,9 @@ interface TabRecord {
   targetId: string;
   page: Page | null;
   viewport: Readonly<ViewportSize>;
+  pinned: boolean;
   repinQueue: Promise<unknown>;
-  navigationOff?: (() => void) | undefined;
+  stopWatching?: (() => void) | undefined;
 }
 
 interface ClosingEntry {
@@ -63,13 +63,14 @@ const CAPABILITY = targetCreationCapability;
 
 function optionsKey(options: AgentTabManagerOptions = {}) {
   return JSON.stringify({
-    viewport: { ...DEFAULT_AGENT_VIEWPORT, ...options.viewport },
+    viewport: options.viewport && { ...DEFAULT_AGENT_VIEWPORT, ...options.viewport },
     closeTimeoutMs: options.closeTimeoutMs ?? 5_000,
   });
 }
 
 export class AgentTabManager {
   #connection: BrowserConnection;
+  #explicitViewport: boolean;
   #owned = new Map<string, TabRecord>();
   #unsubscribers: Array<CdpUnsubscribe | undefined> = [];
   #disposed = false;
@@ -82,6 +83,7 @@ export class AgentTabManager {
   constructor(connection: BrowserConnection, options: AgentTabManagerOptions = {}) {
     if (!connection?.cdp) throw new TypeError("createAgentTabs requires a browser connection");
     this.#connection = connection;
+    this.#explicitViewport = options.viewport !== undefined;
     this.viewport = Object.freeze({ ...DEFAULT_AGENT_VIEWPORT, ...options.viewport });
     this.closeTimeoutMs = options.closeTimeoutMs ?? 5_000;
     this.#unsubscribers.push(connection.cdp.on("Target.targetDestroyed", (info) => this.#destroyed(info?.targetId)));
@@ -97,7 +99,6 @@ export class AgentTabManager {
   async create(url = "about:blank", options: CreateAgentTabOptions = {}): Promise<AgentTab> {
     if (this.#disposed) throw Error("Agent tab manager is disposed");
     await this.ready;
-    const viewport = { ...this.viewport, ...options.viewport };
     // A headed browser keeps a background tab in a shared window hidden: it never
     // paints (Page.captureScreenshot hangs) and requestAnimationFrame never fires.
     // Its own window doesn't take focus from the user's tab, and the tab renders
@@ -114,12 +115,16 @@ export class AgentTabManager {
       { capability: CAPABILITY },
     );
     const targetId = result.targetId;
-    // CloakBrowser headless defers renderer startup for background targets until
-    // activation; activating before attach avoids Page.enable timing out.
-    if (await this.#isHeadless()) await this.#connection.cdp.send("Target.activateTarget", { targetId });
-    // Finish session/domain setup on a stable document before starting a
-    // navigation that can replace the renderer or its execution contexts.
-    const tab = await this.adopt(targetId, { viewport });
+    let tab: AgentTabView;
+    try {
+      // Headless Chromium can defer renderer startup until the target is active.
+      if (await this.#isHeadless()) await this.#connection.cdp.send("Target.activateTarget", { targetId });
+      tab = await this.adopt(targetId, options);
+    } catch (error) {
+      // Only create() knows that this target didn't belong to the caller.
+      await this.#connection.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      throw error;
+    }
     if (tab.page === null) throw new TypeError(`Target ${targetId} is still being adopted`);
     if (url !== "about:blank") await tab.page.goto(url);
     return Object.freeze({ ...tab, page: tab.page });
@@ -134,19 +139,37 @@ export class AgentTabManager {
       targetId,
       page: null,
       viewport: Object.freeze({ ...viewport }),
+      pinned: this.#explicitViewport || options.viewport !== undefined,
       repinQueue: Promise.resolve(),
     };
     this.#owned.set(targetId, record);
     try {
       const page = await this.#connection.attachPage(targetId);
       record.page = page;
-      await repinViewport(page, record.viewport);
-      record.navigationOff = page.on?.("framenavigated", (event) => {
-        if (!event.parentFrameId) this.#repin(record);
+      // A visible window owns its scale and dimensions. Forcing DPR 1 on a 2x
+      // display can double the layout width of a cross-site child frame.
+      record.pinned ||= await this.#isHeadless();
+      let offResize: CdpUnsubscribe | undefined;
+      if (record.pinned) await repinViewport(page, record.viewport);
+      else {
+        record.viewport = await page.refreshViewportSize();
+        const session = await page.resolveSessionId();
+        offResize = page.cdp.on("Page.frameResized", (_, event) => {
+          if (event.sessionId === session && !record.pinned && !emulatedDevice(page)) {
+            void this.#queueViewport(record);
+          }
+        });
+      }
+      const offNavigation = page.on("framenavigated", (event) => {
+        if (!event.parentFrameId && (record.pinned || emulatedDevice(page))) void this.#queueViewport(record);
       });
+      record.stopWatching = () => {
+        offResize?.();
+        offNavigation();
+      };
       return this.#public(record, page);
     } catch (error) {
-      await this.#connection.cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+      this.#destroyed(targetId);
       throw error;
     }
   }
@@ -171,38 +194,30 @@ export class AgentTabManager {
   async #isHeadless() {
     if (typeof this.#connection.cdp.isHeadless === "boolean") return this.#connection.cdp.isHeadless;
     const version = await this.#connection.cdp.send("Browser.getVersion").catch(() => null);
-    return /Headless/i.test(version?.product ?? "");
+    return /Headless/i.test(version?.product ?? "") || /HeadlessChrome/i.test(version?.userAgent ?? "");
   }
-  #queueRepin(
-    record: TabRecord,
-    viewport: Readonly<ViewportSize>,
-    reportErrors = false,
-    device?: DevicePreset,
-  ): Promise<ViewportSize> {
-    const size = { ...viewport };
+  #queueViewport(record: TabRecord, viewport?: Readonly<ViewportSize>): Promise<ViewportSize> {
+    const requested = viewport && { ...viewport };
     const operation = record.repinQueue.then(async () => {
       try {
-        // A record is repinned only after adopt() attached its page; the JS original threw here otherwise.
-        if (record.page === null) throw new TypeError("Cannot read properties of null (reading 'resolveSessionId')");
-        await repinViewport(record.page, device ?? size, device);
+        if (!record.page) throw new Error("The tab is still attaching");
+        // Read the latest size in queue order. A device overrides it until emulate(page, null) (#338).
+        const device = requested ? undefined : emulatedDevice(record.page);
+        if (requested || device || record.pinned) {
+          await repinViewport(record.page, requested ?? device ?? record.viewport, device);
+          if (requested) {
+            record.pinned = true;
+            record.viewport = Object.freeze(requested);
+          }
+        } else record.viewport = await record.page.refreshViewportSize();
       } catch (error) {
-        if (reportErrors) console.warn(`[agent-tabs] viewport repin failed for ${record.targetId}`, error);
-        else throw error;
+        if (requested) throw error;
+        console.warn(`[agent-tabs] viewport update failed for ${record.targetId}`, error);
       }
-      record.viewport = Object.freeze(size);
-      return { ...size };
+      return { ...record.viewport };
     });
     record.repinQueue = operation.catch(() => {});
     return operation;
-  }
-  // Re-pins after a main-frame navigation: an emulated device stays until emulate(page, null) (#338).
-  async #repin(record: TabRecord) {
-    await this.#queueRepin(
-      record,
-      record.viewport,
-      true,
-      record.page === null ? undefined : emulatedDevice(record.page),
-    );
   }
   async repin(
     tabOrTargetId: string | { targetId: string } | null | undefined,
@@ -211,7 +226,7 @@ export class AgentTabManager {
     const id = typeof tabOrTargetId === "string" ? tabOrTargetId : tabOrTargetId?.targetId;
     const record = id === undefined ? undefined : this.#owned.get(id);
     if (!record) throw Error(`Target ${id} is not owned by this manager`);
-    return this.#queueRepin(record, viewport);
+    return this.#queueViewport(record, viewport);
   }
 
   async close(
@@ -257,8 +272,6 @@ export class AgentTabManager {
       clearTimeout(timeout);
       off();
       offDisconnect?.();
-      // Ownership is removed only by Target.targetDestroyed (or transport loss).
-      if (!this.#owned.has(record.targetId)) record.navigationOff?.();
     }
   }
 
@@ -266,7 +279,7 @@ export class AgentTabManager {
     if (id === undefined) return;
     const record = this.#owned.get(id);
     if (!record) return;
-    record.navigationOff?.();
+    record.stopWatching?.();
     this.#owned.delete(id);
     if (error) this.#closing.get(id)?.reject(error);
   }
@@ -287,6 +300,7 @@ export class AgentTabManager {
         failure = error;
       }
     this.#disposed = true;
+    for (const record of this.#owned.values()) record.stopWatching?.();
     for (const off of this.#unsubscribers) {
       // FINDING: a transport without transportEvents.on leaves undefined here, and
       // the JS original threw this TypeError calling it; kept as is.
