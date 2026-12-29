@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { createAgentTabs, launchAppBrowser, type AppBrowser } from "../src/index.ts";
 import { waitUntil } from "./fixtures/oopif-harness.ts";
 import { removeTreeSync } from "./fixtures/remove-tree.ts";
@@ -14,7 +14,9 @@ const env = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
 const browserPath = process.env["FULL_BROWSER_BIN"];
 const skip = (process.platform !== "linux" || !browserPath) && "needs Linux with FULL_BROWSER_BIN, Xvfb and x11-utils";
 
-async function headed(run: (app: AppBrowser) => Promise<void>) {
+// Chrome's cold start belongs to this dedicated display fixture, not the
+// first assertion's clock. Keep one X server and one browser for the file.
+async function start() {
   const dir = mkdtempSync(join(tmpdir(), "omowright-headed-"));
   try {
     const app = await launchAppBrowser({
@@ -23,14 +25,26 @@ async function headed(run: (app: AppBrowser) => Promise<void>) {
       browserPath,
       browserArgs: ["--force-device-scale-factor=2", "--site-per-process"],
     });
-    try {
-      await run(app);
-    } finally {
-      await app.close();
-    }
-  } finally {
+    return { dir, app };
+  } catch (error) {
     removeTreeSync(dir);
+    throw error;
   }
+}
+
+const fixture = skip ? undefined : await start();
+after(async () => {
+  if (!fixture) return;
+  try {
+    await fixture.app.close();
+  } finally {
+    removeTreeSync(fixture.dir);
+  }
+});
+
+async function headed(run: (app: AppBrowser) => Promise<void>) {
+  assert.ok(fixture);
+  await run(fixture.app);
 }
 
 test("the first headed page is the only page, with no idle startup window", { skip }, async () => {
