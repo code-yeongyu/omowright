@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `launchAppBrowser({ profileName, keepPrivate: true })` protects a profile that keeps a person's sign-ins: only this user can open its folder, it is left out of Time Machine, and a place in a synced folder is refused.
+- `deleteAppProfile({ dir, profileName })` deletes a named profile with its sign-ins and cache, and answers `false` while a browser has it open.
+
 ## 0.6.0
 
 ### Added
