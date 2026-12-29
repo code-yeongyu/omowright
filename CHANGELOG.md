@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `launchAppBrowser()` on macOS launches its own persistent application profile instead of being refused as a managed browser, and keeps that profile across `close()` and the next start. `launchAppBrowser()` and `hostAppBrowser()` add one `--use-mock-keychain` switch for application-owned profiles, headed or headless; other macOS launches still require a disposable profile and refuse caller-owned profiles or keychain switches.
+- `close()` on a pipe connection and `hostAppBrowser()` gives the browser its quit grace after `Browser.close` before `SIGTERM`, then a bounded signal grace before `SIGKILL`. A last-moment cookie write is kept, and a browser that ignores the quit request still ends within the grace times.
+
+### Changed
+
+- On macOS, an application profile folder is checked and marked as excluded from backups at every start. If marking fails, the browser still starts and one warning per folder says it may be included in backups. Crash state for application-owned profiles is kept in a `crashpad` folder beside the profile.
+
 ## 0.6.0
 
 ### Added

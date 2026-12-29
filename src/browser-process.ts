@@ -1,8 +1,10 @@
 // Lifecycle of a browser the pipe transport spawns. Chrome removes its per-launch
 // state (the macOS code-sign clone of the app bundle, a temp profile) only when
 // it quits cleanly, so nothing here sends SIGKILL before a quit request and a
-// bounded grace window (omo#12067). On POSIX the request is SIGTERM; on Windows
-// it is the CDP Browser.close the caller sends first (see terminateChild).
+// bounded grace window (omo#12067). On POSIX a requested CDP quit gets the full
+// quit grace before SIGTERM, then a shorter signal grace before SIGKILL; without
+// one, SIGTERM is immediate. Windows has no SIGTERM, so a requested CDP quit is
+// the only wait before termination (see terminateChild).
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -13,6 +15,8 @@ import { ownProcessStartTime, processStartTime } from "./process-start-time.ts";
 import { readProperty } from "./read-property.ts";
 
 export const TERM_GRACE_MS = 5_000;
+// Time between SIGTERM and SIGKILL after a requested quit has already had its grace.
+export const SIGNAL_GRACE_MS = 2_000;
 const PID_FILE_NAME = "omowright-browser.pid";
 const REAP_POLL_MS = 50;
 const KILL_SETTLE_MS = 2_000;
@@ -34,9 +38,19 @@ export function profileDirFromArgs(browserArgs: readonly string[]): string | nul
 
 // On Windows child.kill() is TerminateProcess whatever signal it names, so no
 // signal can ask the browser to quit. There the request is the CDP
-// Browser.close the caller already sent (`quitRequested`), and the grace window
-// runs only when one was sent.
+// Browser.close the caller already sent (`quitRequested`), and the quit grace
+// window runs only when one was sent.
 const signalsCanAskToQuit = process.platform !== "win32";
+
+function waitForExit(exited: Promise<unknown>, ms: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, ms);
+  });
+  return Promise.race([exited, timeout]).finally(() => {
+    clearTimeout(timer);
+  });
+}
 
 export async function terminateChild(child: ChildProcess, { quitRequested = false }: { quitRequested?: boolean } = {}) {
   // No pid means the spawn itself failed (e.g. ENOENT): there is no process to
@@ -46,20 +60,32 @@ export async function terminateChild(child: ChildProcess, { quitRequested = fals
   if (child.pid === undefined) return;
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = new Promise<unknown>((resolve) => child.once("exit", resolve));
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  if (quitRequested) {
+    await waitForExit(exited, TERM_GRACE_MS);
+    if (!alive()) return;
+    if (signalsCanAskToQuit) {
+      try {
+        child.kill("SIGTERM");
+      } catch {}
+      await waitForExit(exited, SIGNAL_GRACE_MS);
+      if (!alive()) return;
+    }
+    if (alive()) {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+      await exited;
+    }
+    return;
+  }
   if (signalsCanAskToQuit) {
     try {
       child.kill("SIGTERM");
     } catch {}
+    await waitForExit(exited, TERM_GRACE_MS);
   }
-  if (signalsCanAskToQuit || quitRequested) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const graceOver = new Promise((resolve) => {
-      timer = setTimeout(resolve, TERM_GRACE_MS);
-    });
-    await Promise.race([exited, graceOver]);
-    clearTimeout(timer);
-  }
-  if (child.exitCode === null && child.signalCode === null) {
+  if (alive()) {
     try {
       child.kill("SIGKILL");
     } catch {}
