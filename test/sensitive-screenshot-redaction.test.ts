@@ -6,7 +6,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createServer } from "node:http";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
+import { BskRpcError } from "../src/bsk/ipc-client.ts";
+import { BskSession } from "../src/bsk/session.ts";
 import { createBrowserWorkspace } from "../src/browser-workspace.ts";
+import { stubClient } from "./fixtures/bsk-stub-client.ts";
 import { type DecodedPng, decodePng, isColor, pixel } from "./fixtures/png.ts";
 import { sensitiveBlankInjectExpression, sensitiveBlankRemoveExpression } from "../src/sensitive-blank.ts";
 import {
@@ -673,6 +677,235 @@ test(
       await page.close();
     }
   },
+);
+
+// The same contract on an attached session's screenshots. The BrowserSkill daemon is the boundary: scripts and captures
+// run in the real page, and a gated tool is refused unless it carries the context of the latest sync, which serves one
+// action (strict policy).
+interface AttachedOptions {
+  /** Numbers of the syncs the extension refuses because a person is using the tab. */
+  readonly refusedSyncs?: (sync: number) => boolean;
+  readonly captureFails?: boolean;
+}
+
+function attachedSession(page: PipePage, { refusedSyncs = () => false, captureFails = false }: AttachedOptions = {}) {
+  let syncs = 0;
+  let live: string | undefined;
+  let exported = Buffer.alloc(0);
+  const refuse = (message: string) =>
+    new BskRpcError("permission_denied", message, { reason: "cooperation_sync_required", effect_state: "none" });
+  const gate = (context: unknown) => {
+    if (context === undefined || context !== live) throw refuse("This action requires the latest context");
+    live = undefined;
+  };
+  const pixels = async (params: object) => {
+    if (captureFails) throw new BskRpcError("cdp_failed", "capture failed");
+    const { data } = await page._sendToTarget("Page.captureScreenshot", { format: "png", ...params });
+    return data;
+  };
+  const client = stubClient({
+    "tool.cooperate": ({ action }: { action: string }) => {
+      if (action !== "sync") return { ready: true };
+      syncs += 1;
+      if (refusedSyncs(syncs)) throw refuse("A person is using the tab");
+      live = "ctx-" + syncs;
+      return { context_id: live };
+    },
+    "tool.evaluate": async ({ expression, context_id }: { expression: string; context_id?: string }) => {
+      gate(context_id);
+      return { ok: true, value: await page.evaluate(expression) };
+    },
+    "tool.screenshot": async () => ({ image_base64: await pixels({}), format: "png", tab_id: 7 }),
+    "tool.screenshot_full_page": async ({ context_id }: { context_id?: string }) => {
+      gate(context_id);
+      const height = await page.evaluate<number>("document.documentElement.scrollHeight");
+      const width = await page.evaluate<number>("innerWidth");
+      const clip = { x: 0, y: 0, width, height, scale: 1 };
+      exported = Buffer.from(await pixels({ captureBeyondViewport: true, clip }), "base64");
+      return { capture_id: "cap", byte_size: exported.length, format: "png", tab_id: 7 };
+    },
+    "tool.screenshot_read": () => ({
+      data_base64: exported.toString("base64"),
+      next_offset: exported.length,
+      eof: true,
+    }),
+  });
+  return { session: new BskSession(client, { sessionId: "abcd" }), client };
+}
+
+test("an attached session's screenshots blank marked elements (security contract #380)", { skip }, async () => {
+  const page = await openTab();
+  try {
+    const { session } = attachedSession(page);
+    await setBlocks(page);
+    const before = await domSnapshot(page);
+    const dpr = await dprOf(page);
+    const viewport = decodePng((await session.screenshot()).buffer);
+    assertRegionBlank(viewport, await rectOf(page, 'document.getElementById("secret")'), dpr, "the marked block");
+    assertRegionBlank(
+      viewport,
+      await rectOf(page, 'document.getElementById("shadow-host").shadowRoot.firstElementChild'),
+      dpr,
+      "the marked block in a shadow root",
+    );
+    const publicRect = await rectOf(page, 'document.getElementById("public")');
+    assertRegionUnchanged(viewport, publicRect, dpr, PUBLIC_BACKGROUND, "the public block");
+    await assertPageRestored(page, before);
+
+    await setTallPage(page);
+    const tall = await domSnapshot(page);
+    const context = (await session.cooperate("sync")).context_id;
+    const full = decodePng((await session.screenshot({ fullPage: true, context })).buffer);
+    for (const id of ["secret", "below"])
+      assertRegionBlank(full, await rectOf(page, 'document.getElementById("' + id + '")'), dpr, "the marked #" + id);
+    await assertPageRestored(page, tall);
+  } finally {
+    await page.close();
+  }
+});
+
+test("an attached session's page is restored after a failed capture and a busy moment", { skip }, async () => {
+  const page = await openTab();
+  try {
+    await setBlocks(page);
+    const before = await domSnapshot(page);
+    await assert.rejects(attachedSession(page, { captureFails: true }).session.screenshot(), /capture failed/);
+    await assertPageRestored(page, before);
+
+    // Syncs 1 and 2 blank the page and wait for its paint; the person takes the tab at the third, the removal.
+    await attachedSession(page, { refusedSyncs: (sync) => sync === 3 }).session.screenshot();
+    await assertPageRestored(page, before);
+    // A person who keeps the tab past every attempt is reported instead of leaving the page blanked unnoticed.
+    await assert.rejects(
+      attachedSession(page, { refusedSyncs: (sync) => sync >= 3 }).session.screenshot(),
+      /page could not be restored/,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+test("an attached session takes no picture when the page cannot be blanked", { skip }, async () => {
+  const page = await openTab();
+  try {
+    await setBlocks(page);
+    const { session, client } = attachedSession(page, { refusedSyncs: () => true });
+    await assert.rejects(session.screenshot(), { code: "permission_denied" });
+    assert.equal(
+      client.calls.some(({ method }) => method === "tool.screenshot"),
+      false,
+    );
+  } finally {
+    await page.close();
+  }
+});
+
+// The drawing operators of a PDF, from its inflated streams: Chrome writes a fill color as "r g b rg" and text as Tj.
+function pdfOperators(pdf: Buffer): string {
+  const source = pdf.toString("latin1");
+  const parts: string[] = [];
+  for (const match of source.matchAll(/\/FlateDecode[^>]*>>\s*stream\r?\n/g)) {
+    const start = match.index + match[0].length;
+    const inflated = inflateSync(pdf.subarray(start, source.indexOf("endstream", start))).toString("latin1");
+    if (/ (?:rg|Tj|cm)\b/.test(inflated)) parts.push(inflated);
+  }
+  return parts.join("\n");
+}
+
+test("page.pdf() blanks marked elements and restores the page (security contract #380)", { skip }, async () => {
+  const page = await openTab();
+  try {
+    await setTallPage(page);
+    await page.evaluate("document.getElementById('public').remove()");
+    const before = await domSnapshot(page);
+    for (const printBackground of [true, false]) {
+      const operators = pdfOperators(await page.pdf({ printBackground }));
+      assert.ok(operators.length > 0, "the PDF has no readable drawing operators");
+      assert.doesNotMatch(operators, /\bTj\b/, "the PDF draws the text of a marked element");
+      assert.doesNotMatch(operators, /\b1 0 0 rg\b/, "the PDF draws a marked element's own background");
+    }
+    await assertPageRestored(page, before);
+    await page.evaluate(
+      "document.querySelectorAll('[data-sensitive]').forEach((e) => { e.dataset.sensitive = 'false'; })",
+    );
+    const shown = pdfOperators(await page.pdf());
+    assert.match(shown, /\bTj\b/, "an inert marker removed the text from the PDF");
+    assert.match(shown, /\b1 0 0 rg\b/, "an inert marker removed the background from the PDF");
+  } finally {
+    await page.close();
+  }
+});
+
+// A page whose cross-origin frame shows a marked field above a public block.
+async function withMarkedFrame(run: (page: PipePage, frame: ReturnType<PipePage["frames"]>[number]) => Promise<void>) {
+  const parent = await listen('<body style="margin:0"></body>');
+  const content = await listen(
+    '<body style="margin:0"><input id="field" data-sensitive value="hotel india" style="display:block;box-sizing:border-box;width:300px;height:60px;border:0;background:#ff0000;color:#0000ff;font:40px sans-serif">' +
+      '<div style="width:300px;height:60px;background:#0000ff;color:#ffff00;font:40px sans-serif">delta echo</div></body>',
+  );
+  const page = await openTab();
+  try {
+    await page.goto(parent.url);
+    await page.evaluate(
+      `new Promise((resolve) => {
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width:300px;height:120px;display:block;border:0";
+        frame.addEventListener("load", () => resolve(1), { once: true });
+        frame.src = ${JSON.stringify(content.url)};
+        document.body.append(frame);
+      })`,
+    );
+    const frame = page.frames().find((candidate) => candidate.url() === content.url);
+    assert.ok(frame, "the cross-origin frame is not listed");
+    await run(page, frame);
+  } finally {
+    await page.close();
+    await content.close();
+    await parent.close();
+  }
+}
+
+const FRAME_FIELD = { x: 0, y: 0, width: 300, height: 60 };
+const FRAME_PUBLIC = { x: 0, y: 60, width: 300, height: 60 };
+const FRAME_HTML = "document.documentElement.outerHTML";
+
+test("a marked field in a cross-origin frame is blank in screenshots and PDFs (security contract #380)", { skip }, () =>
+  withMarkedFrame(async (page, frame) => {
+    const before = await frame.evaluate(FRAME_HTML);
+    const dpr = await dprOf(page);
+    const image = decodePng(await page.screenshot());
+    assertRegionBlank(image, FRAME_FIELD, dpr, "the marked field in the frame");
+    assertRegionUnchanged(image, FRAME_PUBLIC, dpr, PUBLIC_BACKGROUND, "the public block in the frame");
+    const operators = pdfOperators(await page.pdf());
+    assert.match(operators, /\b0 0 1 rg\b/, "the PDF does not draw the frame");
+    assert.doesNotMatch(operators, /\b1 0 0 rg\b/, "the PDF draws the marked field");
+    assert.equal(await frame.evaluate(FRAME_HTML), before, "the frame was not restored");
+  }),
+);
+
+test(
+  "a marked field in a cross-origin frame stays blank while a video records (security contract #380)",
+  { skip: skipVideo },
+  () =>
+    withMarkedFrame(async (page, frame) => {
+      assert.ok(FFMPEG, "no ffmpeg on PATH with the libvpx encoder and null muxer");
+      const originalPath = process.env["PATH"];
+      const before = await frame.evaluate(FRAME_HTML);
+      try {
+        process.env["PATH"] = path.dirname(FFMPEG) + path.delimiter + (originalPath ?? "");
+        const video = page.video();
+        await video.start({ path: "frame/raw.webm" });
+        // What the compositor streams to the recording, read without the screenshot's own blanking.
+        const { data } = await page._sendToTarget("Page.captureScreenshot", { format: "png" });
+        await video.stop();
+        const image = decodePng(Buffer.from(data, "base64"));
+        assertRegionBlank(image, FRAME_FIELD, await dprOf(page), "the marked field in the recorded page");
+      } finally {
+        if (originalPath === undefined) delete process.env["PATH"];
+        else process.env["PATH"] = originalPath;
+      }
+      assert.equal(await frame.evaluate(FRAME_HTML), before, "the frame was not restored");
+    }),
 );
 
 test("a workspace delivers the browser's PNG bytes intact to the calling kernel", { skip }, async () => {

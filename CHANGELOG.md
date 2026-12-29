@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Every picture and recording renders `data-sensitive` elements as a black box.
+- `session.screenshot()` syncs by itself, so call `cooperate("sync")` again before the next action. It rejects while a person is using the tab.
+
 ## 0.6.0
 
 ### Added
