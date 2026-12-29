@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { appResourceReader, type AppResource } from "./app-resource.ts";
+import { ensureBackupExcluded, type BackupExclusionRunner } from "./app-profile-backup.ts";
 import { findBrowserBinary } from "./browser-binary.ts";
 import type { BrowserConnection } from "./connection.ts";
 import {
@@ -13,6 +14,7 @@ import {
   writeBrowserPidFile,
 } from "./browser-process.ts";
 import { blockExternalApps } from "./external-apps.ts";
+import { appOwnedProfileCapability, backupExclusionRunnerCapability } from "./internal-capability.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
 import { connectPipe } from "./pipe.ts";
@@ -42,6 +44,7 @@ export interface AppBrowserOptions {
   readonly url?: string;
   readonly platform?: NodeJS.Platform;
   readonly env?: Env;
+  readonly [backupExclusionRunnerCapability]?: BackupExclusionRunner;
 }
 
 export interface AppBrowser {
@@ -102,6 +105,9 @@ export function appBrowserPrerequisites(
 function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "dir"> = {}): string[] {
   const platform = options.platform ?? process.platform;
   const size = options.windowSize ?? { width: 1280, height: 800 };
+  const browserArgs = options.browserArgs ?? [];
+  const forwardedArgs =
+    platform === "darwin" ? browserArgs.filter((arg) => !/^--use-mock-keychain(?:=|$)/i.test(arg)) : browserArgs;
   return [
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
@@ -109,13 +115,15 @@ function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "di
     `--window-size=${size.width},${size.height}`,
     ...(options.headless === true ? ["--headless"] : []),
     ...(platform === "linux" ? ["--password-store=basic"] : []),
-    ...(options.browserArgs ?? []),
+    ...(platform === "darwin" ? ["--use-mock-keychain"] : []),
+    ...forwardedArgs,
   ];
 }
 
 type Prepared = {
   readonly profile: string;
   readonly browserPath: string;
+  readonly platform: NodeJS.Platform;
   readonly display: AppDisplay;
   readonly args: string[];
   readonly env: Env;
@@ -130,6 +138,12 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   const dir = appStateDir(options);
   const profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
+  let browserEnv = env;
+  if (platform === "darwin") {
+    const crashDumps = join(dir, "crashpad");
+    mkdirSync(crashDumps, { recursive: true, mode: 0o700 });
+    browserEnv = { ...env, BREAKPAD_DUMP_LOCATION: crashDumps };
+  }
   const browserPath = browserPathOf(options);
   if (browserPath === null) throw new NoBrowserError(NO_BROWSER);
   const lockPath = join(dir, "app-profile.flock");
@@ -145,6 +159,8 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   };
   try {
     if (lock) await probeOnce(lockPath);
+    const exclusionRunner = options[backupExclusionRunnerCapability];
+    await ensureBackupExcluded(profile, exclusionRunner ? { platform, run: exclusionRunner } : { platform });
     if (options.blockExternalApps !== false) blockExternalApps(profile);
     display =
       options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });
@@ -152,7 +168,15 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
     await release();
     throw error;
   }
-  return { profile, browserPath, display, args: appBrowserArgs(profile, { ...options, platform }), env, release };
+  return {
+    profile,
+    browserPath,
+    platform,
+    display,
+    args: appBrowserArgs(profile, { ...options, platform }),
+    env: browserEnv,
+    release,
+  };
 }
 
 /**
@@ -181,6 +205,8 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       browserArgs: prepared.args,
       spawnOptions: { env: { ...prepared.env, ...display.env } },
       storageRoot: prepared.profile,
+      platform: prepared.platform,
+      [appOwnedProfileCapability]: true,
     });
     const page = await connection.newTab(options.url ?? "about:blank");
     return { connection, page, display, close, fetch: (url) => readResource(page, url) };

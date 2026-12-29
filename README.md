@@ -309,6 +309,12 @@ await app.close();
 - The profile lives in `<dir>/profile` (mode `0700`); the browser is driven over
   a pipe, never a debugging port, and keeps its own identity (no user agent or
   automation flag).
+- On macOS, keep `dir` outside iCloud-synced folders; cookies in such a profile
+  are protected by the folder's permissions, not by the login keychain, and are
+  readable by the same user of the computer. The profile folder is excluded
+  from backups at each start when possible; if that fails the browser still
+  starts and prints one warning for that folder. Crash state is kept in a
+  `crashpad` folder beside the profile.
 - Headed by default. On Linux without `DISPLAY` or `WAYLAND_DISPLAY` it starts a
   private Xvfb (no TCP listener, cookie in `<dir>`) and `close()` stops it;
   `headless: true` skips the display. macOS and Windows draw a normal window.
@@ -316,8 +322,10 @@ await app.close();
   the profile's URL policy, so no "Open application?" prompt can take the tab;
   `blockExternalApps: false` turns that off.
 - `browserPath` picks the binary (default: the first installed Chrome-family
-  browser); `appBrowserPrerequisites()` lists what would stop a launch on this
-  host, for a startup diagnostic.
+  browser); it may point to a separately installed Chromium-family browser,
+  which an application can use to pin a browser version.
+  `appBrowserPrerequisites()` lists what would stop a launch on this host, for
+  a startup diagnostic.
 - `locator.setInputFiles()` takes paths, one `{ name, mimeType, buffer }`
   payload or a list, and `null` to clear. A missing path, a directory or a
   target with no file input rejects with `FileInputError` (`code`:

@@ -15,9 +15,11 @@ import {
   CdpSessionDetachedError,
   PipeCdpClient,
   connectPipe,
+  hostAppBrowser,
 } from "../src/index.ts";
 import { readProperty } from "../src/read-property.ts";
 import {
+  SIGNAL_GRACE_MS,
   TERM_GRACE_MS,
   fixture,
   lifecycleClient,
@@ -26,6 +28,7 @@ import {
   spawnCaller,
   waitFor,
 } from "./fixtures/browser-lifecycle.ts";
+import { fakeBrowserWrapper } from "./fixtures/browser-wrapper.ts";
 
 const harness = fileURLToPath(new URL("./fixtures/pipe-leak-harness.ts", import.meta.url));
 const failureBrowser = fileURLToPath(new URL("./fixtures/pipe-failures-browser.ts", import.meta.url));
@@ -418,7 +421,7 @@ const posixSignals = { skip: process.platform === "win32" && "no signal can ask 
 const windowsOnly = { skip: process.platform !== "win32" && "the POSIX pair above covers signals" };
 
 test(
-  "close() sends SIGTERM and waits the grace window before SIGKILL",
+  "close() waits the quit grace before SIGTERM, then the signal grace before SIGKILL",
   { ...posixSignals, timeout: 20_000 },
   async () => {
     const dir = scratchDir();
@@ -434,12 +437,93 @@ test(
       );
       await client.close();
       const { signal, at } = await exit;
-      const term = readEvents(logPath).find((entry) => entry.event === "TERM");
+      const events = readEvents(logPath);
+      const asked = events.find((entry) => entry.event === "CLOSE");
+      const term = events.find((entry) => entry.event === "TERM");
+      assert.ok(asked, "browser was not asked to quit over CDP");
       assert.ok(term, "browser never received SIGTERM before being killed");
       assert.equal(signal, "SIGKILL");
       assert.ok(
-        at - term.at >= TERM_GRACE_MS - 500,
-        `SIGKILL came ${at - term.at} ms after SIGTERM; expected a ~${TERM_GRACE_MS} ms grace`,
+        term.at - asked.at >= TERM_GRACE_MS - 500,
+        `SIGTERM came ${term.at - asked.at} ms after Browser.close; expected a ~${TERM_GRACE_MS} ms grace`,
+      );
+      assert.ok(
+        at - term.at >= SIGNAL_GRACE_MS - 500,
+        `SIGKILL came ${at - term.at} ms after SIGTERM; expected a ~${SIGNAL_GRACE_MS} ms grace`,
+      );
+      assert.ok(
+        at - asked.at <= TERM_GRACE_MS + SIGNAL_GRACE_MS + 1_000,
+        `close() took ${at - asked.at} ms for a hung browser; expected at most the grace times`,
+      );
+      const hostRoot = scratchDir();
+      try {
+        const hostLog = path.join(hostRoot, "signals.log");
+        const hosted = await hostAppBrowser({
+          dir: path.join(hostRoot, "state"),
+          profileName: "hung",
+          browserPath: fakeBrowserWrapper(hostRoot),
+          headless: true,
+          env: { ...process.env, FAKE_SIGNAL_LOG: hostLog, FAKE_ON_TERM: "ignore", FAKE_ON_CLOSE: "ignore" },
+        });
+        try {
+          const started = Date.now();
+          await hosted.close();
+          const elapsed = Date.now() - started;
+          await hosted.exited;
+          const hostEvents = readEvents(hostLog);
+          assert.ok(
+            hostEvents.some((entry) => entry.event === "CLOSE"),
+            "hosted browser was asked to quit over its pipe",
+          );
+          assert.ok(
+            hostEvents.some((entry) => entry.event === "TERM"),
+            "hosted browser received SIGTERM after the quit grace",
+          );
+          assert.ok(elapsed >= TERM_GRACE_MS - 500, `hosted browser ended after ${elapsed} ms`);
+          assert.ok(elapsed <= TERM_GRACE_MS + SIGNAL_GRACE_MS + 1_000, `hosted browser took ${elapsed} ms`);
+        } finally {
+          await hosted.close().catch(() => {});
+        }
+      } finally {
+        rmSync(hostRoot, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "close() leaves a browser that exits on Browser.close alone, without signaling it",
+  { ...posixSignals },
+  async () => {
+    const dir = scratchDir();
+    const logPath = path.join(dir, "signals.log");
+    const client = new PipeCdpClient({
+      browserPath: process.execPath,
+      browserArgs: [fixture],
+      spawnOptions: {
+        env: {
+          ...process.env,
+          FAKE_SIGNAL_LOG: logPath,
+          FAKE_ON_TERM: "ignore",
+          FAKE_ON_CLOSE: "exit",
+          FAKE_CLOSE_EXIT_MS: "2500",
+        },
+      },
+    });
+    try {
+      await client.ensureConnected();
+      const child = client.childProcess;
+      assert.ok(child, "ensureConnected spawned the browser");
+      const exit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+        child.once("exit", (code: number | null, signal: NodeJS.Signals | null) => resolve({ code, signal })),
+      );
+      await client.close();
+      assert.deepEqual(await exit, { code: 0, signal: null });
+      assert.ok(
+        !readEvents(logPath).some((entry) => entry.event === "TERM"),
+        "close() signaled a browser that was still exiting on Browser.close",
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
