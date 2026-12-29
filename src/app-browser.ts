@@ -109,7 +109,7 @@ function assertOwnerOnlyFolder(folder: string): void {
       : (found.mode & 0o777) !== 0o700
         ? `has mode ${(found.mode & 0o777).toString(8).padStart(4, "0")} instead of 0700; run chmod 700 on it if it is yours`
         : null;
-  if (problem) throw new Error(`the app profile folder ${folder} ${problem}`);
+  if (problem) throw new Error(`the app browser folder ${folder} ${problem}`);
 }
 
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
@@ -168,6 +168,7 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   if (platform === "darwin") {
     const crashDumps = join(dir, "crashpad");
     mkdirSync(crashDumps, { recursive: true, mode: 0o700 });
+    assertOwnerOnlyFolder(crashDumps);
     browserEnv = { ...env, BREAKPAD_DUMP_LOCATION: crashDumps };
   }
   const browserPath = browserPathOf(options);
