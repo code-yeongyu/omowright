@@ -43,19 +43,36 @@ async function withWidgetPage(run: (page: Page) => Promise<void>) {
 }
 
 // The daemon is the boundary: scripts run in the real page, input is recorded as the extension would receive it.
-function attached(page: Page, refusedSyncs: readonly number[] = []) {
-  let syncs = 0;
+const refusal = (message: string, effect: Record<string, unknown>) =>
+  new BskRpcError("permission_denied", message, { reason: "cooperation_sync_required", ...effect });
+
+interface Refusals {
+  readonly syncs?: readonly number[];
+  readonly drags?: Readonly<Record<number, string>>;
+  readonly personBusy?: boolean;
+  /** What the extension reports for a refused drag: it moves the pointer first, so the effect alone is unknown. */
+  readonly dragEffect?: Record<string, unknown>;
+}
+
+const NOT_SENT = { effect_state: "unknown", dispatched: false };
+
+function attached(page: Page, { syncs = [], drags = {}, personBusy = false, dragEffect = NOT_SENT }: Refusals = {}) {
+  let sync = 0;
+  let drag = 0;
+  const pressed: unknown[] = [];
   const client = stubClient({
     "tool.cooperate": ({ action }: { action: string }) => {
-      if (action !== "sync") return { ready: true };
-      syncs += 1;
-      if (refusedSyncs.includes(syncs)) {
-        throw new BskRpcError("permission_denied", "Page changed while synchronizing", {
-          reason: "cooperation_sync_required",
-          effect_state: "none",
-        });
-      }
-      return { context_id: `ctx-${syncs}` };
+      if (action !== "sync") return { ready: !personBusy };
+      sync += 1;
+      if (syncs.includes(sync)) throw refusal("Page changed while synchronizing", { effect_state: "none" });
+      return { context_id: `ctx-${sync}` };
+    },
+    "tool.drag": (params: unknown) => {
+      drag += 1;
+      const message = drags[drag];
+      if (message !== undefined) throw refusal(message, dragEffect);
+      pressed.push(params);
+      return {};
     },
     "tool.evaluate": async ({ expression }: { expression: string }) => ({
       ok: true,
@@ -69,8 +86,7 @@ function attached(page: Page, refusedSyncs: readonly number[] = []) {
     }),
   });
   const captcha = createCaptcha(new BskSession(client, { sessionId: "abcd" }), { ocr: () => null });
-  const drags = () => client.calls.filter(({ method }) => method === "tool.drag").map(({ params }) => params);
-  return { captcha, drags };
+  return { captcha, drags: () => pressed, attempts: () => drag };
 }
 
 test("click on an attached session presses the frame at the checkbox and pins the frame it measured", live, () =>
@@ -110,19 +126,33 @@ test("drag on an attached session starts at the handle and moves by the distance
   }),
 );
 
-test("a widget still drawing itself delays the press; a change before the measurement stops it", live, () =>
+const WIDGET = { x: 100, y: 200, width: 300, height: 76 };
+const BUSY = "The action's observed content changed; synchronize and replan";
+const SWAPPED = "Precondition failed: #widget attribute src";
+
+test("a page that keeps changing delays the press", live, () =>
   withWidgetPage(async (page) => {
-    const widget = { x: 100, y: 200, width: 300, height: 76 };
-    const settling = attached(page, [2]);
-    await settling.captcha.click(widget, { settleMs: 0 });
-    assert.deepEqual(
-      settling.drags().map(({ context_id }) => context_id),
-      ["ctx-3"],
-    );
-    for (const refusedSyncs of [[1], [2, 3, 4]]) {
-      const refused = attached(page, refusedSyncs);
-      await assert.rejects(refused.captcha.click(widget, { settleMs: 0 }), /Page changed while synchronizing/);
-      assert.deepEqual(refused.drags(), []);
+    const { captcha, drags, attempts } = attached(page, { syncs: [2], drags: { 1: BUSY, 2: BUSY } });
+    await captcha.click(WIDGET, { settleMs: 0 });
+    assert.equal(attempts(), 3);
+    assert.equal(drags().length, 1);
+  }),
+);
+
+test("a swapped widget, a person at the tab or a change before the measurement stops the press", live, () =>
+  withWidgetPage(async (page) => {
+    const cases: [Refusals, RegExp, number][] = [
+      [{ drags: { 1: SWAPPED } }, /Precondition failed/, 1],
+      [{ drags: { 1: BUSY }, personBusy: true }, /observed content changed/, 1],
+      [{ drags: { 1: BUSY }, dragEffect: { effect_state: "unknown" } }, /observed content changed/, 1],
+      [{ syncs: [1] }, /Page changed while synchronizing/, 0],
+      [{ drags: { 1: BUSY, 2: BUSY, 3: BUSY, 4: BUSY, 5: BUSY } }, /observed content changed/, 5],
+    ];
+    for (const [refusals, message, tried] of cases) {
+      const { captcha, drags, attempts } = attached(page, refusals);
+      await assert.rejects(captcha.click(WIDGET, { settleMs: 0 }), message);
+      assert.equal(attempts(), tried);
+      assert.deepEqual(drags(), []);
     }
   }),
 );

@@ -42,18 +42,18 @@ const tree = await captcha.click(widget);
 A click can open a second frame with an image challenge. Read `tree` for the
 checked state or for that frame, and measure the new frame.
 
-An attached session has no `locator`: measure with `evaluate`, which needs a
-fresh context each time.
+An attached session has no `locator`: measure with `evaluate`, with a fresh context
+each time. `unverified` keeps other changes on the page from refusing the read.
 
 ```js
 // given: session (connectBrowserSkill())
 const { createCaptcha } = await import("omowright");
 const captcha = createCaptcha(session);
-const { context_id: context, observation_id: observation } = await session.cooperate("sync");
+const { context_id: context } = await session.cooperate("sync");
 const { value: widget } = await session.evaluate(
   `(() => { const r = document.querySelector('iframe[title="reCAPTCHA"]').getBoundingClientRect();
      return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
-  { context, observation },
+  { context, unverified: true },
 );
 const tree = await captcha.click(widget);
 ```
@@ -94,6 +94,8 @@ puzzle, so capture it again instead of adjusting the old distance.
 Invalid bounds, points, step counts or delays throw before any input is sent. A
 session also sends nothing when the point is on an element that is partly out of
 view, or when the widget frame's `src` changed after the measurement: measure again.
+When the page itself keeps changing, it presses again by itself, and only while no
+input went out.
 
 ## OCR engine
 

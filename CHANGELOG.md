@@ -4,7 +4,7 @@
 
 ### Added
 
-- `createCaptcha()` also takes a `connectBrowserSkill()` session, so an agent solves a CAPTCHA in the user's own signed-in browser with the same `click`, `drag`, `readText` and `waitFor`. A press is refused when the widget is partly out of view or its frame changed after it was measured.
+- `createCaptcha()` also takes a `connectBrowserSkill()` session, so an agent solves a CAPTCHA in the user's own signed-in browser with the same `click`, `drag`, `readText` and `waitFor`. A press is refused when the widget is partly out of view or its frame changed after it was measured, and is sent again when something else on the page changed first.
 - `captcha.capture(bounds?)` returns the challenge as a PNG, for a model that can look at it.
 
 ### Changed
