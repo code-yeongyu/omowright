@@ -21,6 +21,7 @@ import {
 } from "./internal-capability.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
+import { restrictToOwner } from "./owner-only.ts";
 import { connectPipe } from "./pipe.ts";
 import { displayPrerequisite, startDisplay, type AppDisplay } from "./virtual-display.ts";
 
@@ -142,6 +143,8 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   const dir = appStateDir(options);
   const profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
+  // mkdir leaves an existing folder as it is. Another owner's folder cannot be closed, so the launch fails there.
+  if (process.platform !== "win32") await restrictToOwner(profile, "directory");
   let browserEnv = env;
   if (platform === "darwin") {
     const crashDumps = join(dir, "crashpad");

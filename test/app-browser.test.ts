@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -228,5 +228,18 @@ test(
         execFileSync("pkill", ["-KILL", "-f", "--", marker], { stdio: "ignore" });
       } catch {}
     }
+  },
+);
+
+test(
+  "an existing profile folder that others can read is closed before the browser starts",
+  { skip: process.platform === "win32" && "POSIX mode bits" },
+  async (t) => {
+    const dir = tempDir(t);
+    const profile = path.join(dir, "profile");
+    mkdirSync(profile);
+    chmodSync(profile, 0o755);
+    await assert.rejects(launchAppBrowser({ dir, headless: true, browserPath: path.join(dir, "missing-browser") }));
+    assert.equal(statSync(profile).mode & 0o777, 0o700);
   },
 );
