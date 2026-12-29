@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `locator.click()` waits for the page's answer: up to 1 s for the first change, then until nothing has changed for 500 ms, 2 s at most. A menu that opens late, or a result that follows a closing menu, is in the next snapshot. A click usually takes about 0.75 s instead of 0.25 s; pass `{ waitAfter: false }` to skip every wait.
+
 ## 0.5.5
 
 ### Changed

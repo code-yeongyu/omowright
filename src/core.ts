@@ -1946,6 +1946,13 @@ export interface ActionWaitOptions {
   hookWindowMs?: number;
   requestTrackingBudgetMs?: number;
   postSettleMs?: number;
+  /** Wait for the page's answer to the action: its first change, then no further change for a while. */
+  answer?: AnswerWaitOptions | undefined;
+}
+interface AnswerWaitOptions {
+  firstChangeMs: number;
+  quietMs: number;
+  maxMs: number;
 }
 export interface DomQuietOptions {
   budgetMs?: number;
@@ -2286,6 +2293,23 @@ async function waitForDomQuiet(xn: ExpressionEvaluator, jn: DomQuietOptions = {}
   }
   return !1;
 }
+const CLICK_ANSWER_WAIT: AnswerWaitOptions = { firstChangeMs: 1_000, quietMs: 500, maxMs: 2_000 };
+const ANSWER_POLL_MS = 50;
+/** No change right after an action can mean the page has not answered yet, and its first change is often not its last. */
+async function waitForAnswer(page: OmOPage, actedAt: number, wait: AnswerWaitOptions, navigated: () => boolean) {
+  let changedAt: number | undefined;
+  try {
+    for (; !navigated(); await sleep$12(ANSWER_POLL_MS)) {
+      const { mutationCount } = await readDomMonitor(page);
+      const now = Date.now();
+      if (mutationCount > 0) changedAt = now;
+      const quietBy = changedAt === undefined ? actedAt + wait.firstChangeMs : changedAt + wait.quietMs;
+      if (now >= Math.min(quietBy, actedAt + wait.maxMs)) return;
+    }
+  } catch (error) {
+    if (!isTransientEvaluationError(error)) throw error;
+  }
+}
 async function performActionAndWait<T>(xn: OmOPage, jn: () => T | Promise<T>, Vn: ActionWaitOptions = {}) {
   let qn = Vn.timeoutMs ?? ACTION_MAX_WAIT_MS,
     Jn = Date.now() + qn,
@@ -2302,7 +2326,9 @@ async function performActionAndWait<T>(xn: OmOPage, jn: () => T | Promise<T>, Vn
     });
   try {
     await Zn.ready;
+    if (Vn.answer) await ensureDomMonitor(xn).catch(() => {});
     ei = await jn();
+    const actedAt = Date.now();
     try {
       let jn = Math.max(Jn - Date.now(), 0);
       await waitForDomReady(xn, Math.min(DOM_READY_TIMEOUT_MS, jn));
@@ -2316,6 +2342,7 @@ async function performActionAndWait<T>(xn: OmOPage, jn: () => T | Promise<T>, Vn
       for (let xn of qn) Zn.isFinished(xn) && qn.delete(xn);
       qn.size > 0 && (await sleep$12(NETWORK_TRACK_POLL_MS));
     }
+    if (Vn.answer) await waitForAnswer(xn, actedAt, Vn.answer, () => Qn);
     if (Qn)
       return (await waitForNavigationReadiness(xn, `interactive`, Math.max(Jn - Date.now(), DOM_READY_TIMEOUT_MS)), ei);
     let ni = (await xn.evaluate(() => location.href).catch(() => xn.url())) !== ti,
@@ -3095,6 +3122,8 @@ async function clickElement(
           ));
         let jn = Vn.dblClick ? 2 : 1;
         await xn.prepareForPotentialFileChooser?.();
+        // What the pointer's arrival changed (a tooltip, a hover class) is no answer to the click.
+        await readDomMonitor(xn).catch(() => {});
         for (let Vn = 1; Vn <= jn; Vn += 1)
           (await xn.cdp.send(
             `Input.dispatchMouseEvent`,
@@ -3143,7 +3172,11 @@ async function clickElement(
     if (Vn.waitAfter === !1) await jn();
     else
       try {
-        await performActionAndWait(xn, jn, { frameSessionId: Jn.frameSessionId });
+        await performActionAndWait(xn, jn, {
+          frameSessionId: Jn.frameSessionId,
+          // The monitor watches the top document only, and a checkbox answers without changing it.
+          answer: Jn.frameId !== xn.frameManager.mainFrameId || ti.isCheckable ? undefined : CLICK_ANSWER_WAIT,
+        });
       } catch (xn) {
         if (xn instanceof NavigationReadinessTimeoutError && xn.mode === `interactive`) {
           replPrint(`[warning] Waited ${xn.timeoutMs}ms for the page to become ready after the click.`);
