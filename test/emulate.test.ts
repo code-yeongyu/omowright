@@ -111,7 +111,7 @@ test("DEVICE_PRESETS has required keys", () => {
   const desktop = DEVICE_PRESETS["desktop-1440"];
   assert.equal(desktop.width, 1440);
   assert.equal(desktop.height, 900);
-  assert.equal(desktop.deviceScaleFactor, 1);
+  assert.equal(desktop.deviceScaleFactor, 0);
   assert.equal(desktop.mobile, false);
   assert.equal(desktop.hasTouch, false);
   assert.equal(desktop.userAgent, undefined);
@@ -153,6 +153,29 @@ test("emulate(page, 'iphone-14') sends correct CDP calls", async () => {
   assert(String(ua.params?.["userAgent"]).includes("iPhone"));
   assert.equal(ua.params?.["platform"], "iPhone");
   assert.equal(ua.sessionId, "s1");
+});
+
+test("emulate(page, 'desktop-1440') leaves the scale to the display", async () => {
+  const cdp = new FakeCdp();
+  const page = {
+    cdp,
+    resolveSessionId: async () => "s1",
+    evaluate: evaluateOriginalUserAgent,
+    refreshViewportSize: async () => {},
+  };
+
+  await emulate(page, "desktop-1440");
+
+  const metrics = cdp.calls.find((c) => c.method === "Emulation.setDeviceMetricsOverride");
+  assert(metrics, "setDeviceMetricsOverride not called");
+  assert.deepEqual(metrics.params, {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 0,
+    mobile: false,
+    screenWidth: 1440,
+    screenHeight: 900,
+  });
 });
 
 test("emulate(page, null) restores original UA", async () => {

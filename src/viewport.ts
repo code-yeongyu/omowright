@@ -46,7 +46,8 @@ export async function repinViewport(
       ...size,
       screenWidth: size.width,
       screenHeight: size.height,
-      deviceScaleFactor: options.deviceScaleFactor ?? 1,
+      // 0 keeps the display's own scale; the protocol requires the field.
+      deviceScaleFactor: options.deviceScaleFactor ?? 0,
       mobile: options.mobile ?? false,
     },
     sessionId,

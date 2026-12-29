@@ -160,6 +160,8 @@ test("an explicit desktop size is not the native headed default", async () => {
   assert.throws(() => createAgentTabs(c.connection), /Conflicting/);
   await tabs.create();
   assert.deepEqual(c.page.viewport, DEFAULT_AGENT_VIEWPORT);
+  const metrics = c.cdp.calls.find((call) => call.method === "Emulation.setDeviceMetricsOverride");
+  assert.equal(field(metrics?.params, "deviceScaleFactor"), 0, "the explicit size follows the display scale");
 });
 
 test("failed viewport measurement leaves a supplied tab open and closes only a newly created tab", async () => {

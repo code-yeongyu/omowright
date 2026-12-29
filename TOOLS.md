@@ -39,8 +39,9 @@ on returned objects. Those are not independently registered kernel tools.
 
 - `newTab(url)` — open a tab, waits for interactivity, returns page.
   A headed page follows its window's size and pixel ratio. Recheck saved coordinates
-  after a resize. For a fixed screenshot size use `await page.setViewportSize({ width: 1440, height: 900 })`
-  before capture. Headless agent tabs still default to 1440×900 at 1×.
+  after a resize. `await page.setViewportSize({ width: 1440, height: 900 })` sets the
+  CSS size and keeps the display's pixel ratio; on a 2× display the screenshot is
+  2880×1800. Headless agent tabs still default to 1440×900 at the display's pixel ratio.
 - `listTargets()` — list open tabs (id, type, url, title).
   A fresh headed launch may have no page targets. Call `newTab(url)` instead of
   assuming a startup tab exists.
@@ -152,8 +153,10 @@ on returned objects. Those are not independently registered kernel tools.
   clear them. Network ownership is shared with readiness and request capture,
   so ending a transient subscription does not remove the headers.
 - `page.setViewportSize({ width, height })` — set positive integer CSS-pixel
-  viewport and screen dimensions. On an agent-owned tab this also updates
-  its navigation pin, using the manager's serialized repin queue.
+  viewport and screen dimensions while keeping the display's pixel ratio. On an
+  agent-owned tab this also updates its navigation pin, using the manager's
+  serialized repin queue. `repinViewport(page, size, { deviceScaleFactor })` sets an
+  explicit scale, including 1.
 - `page.emulateMedia({ media?, colorScheme?, reducedMotion?, forcedColors?, contrast? })`
   — emulate CSS media and preferences. `media` accepts `"screen"` or `"print"`;
   `colorScheme` accepts `"light"`, `"dark"` or `"no-preference"`;
@@ -386,10 +389,11 @@ loop; the module files next to it are implementation detail.
   hint=<sel>`. `snapshotWithLayers(page, opts?)` prepends that header to
   `tree` and adds a `layers` field.
 - `DEVICE_PRESETS` (`"iphone-14"` 390x844 @3x touch, `"pixel-7"` 412x915,
-  `"ipad-air"` 820x1180, `"desktop-1440"` 1440x900) and
-  `emulate(page, nameOrPreset)`: set metrics, touch, and UA together;
-  `emulate(page, null)` clears the override and restores the UA captured on the
-  first call.
+  `"ipad-air"` 820x1180, `"desktop-1440"` 1440x900 at the display's pixel ratio)
+  and `emulate(page, nameOrPreset)`: set metrics, touch, and UA together. Phone
+  and tablet presets keep their fixed scales; `desktop-1440` follows the display.
+  `emulate(page, null)` clears the override, returns the page to its window's
+  size and pixel ratio, and restores the UA captured on the first call.
 - `page.route(urlGlobOrRegExpOrPredicate, handler, { times }?)`,
   `page.unroute(url, handler?)`, `page.unrouteAll()`: request interception.
   Strings match the whole URL: `*` excludes `/`, `**` crosses directories,

@@ -11,6 +11,7 @@
 
 - `captcha.click(bounds)` presses 30 px from the left edge instead of 15% of the width, inside the checkbox reCAPTCHA and hCaptcha draw. Bounds narrower than 60 px are pressed at their center. Pass `point` for any other spot.
 - The CAPTCHA skill names the element to measure for reCAPTCHA, hCaptcha and Turnstile, and login and OTP are the steps for a person, not CAPTCHAs.
+- `page.setViewportSize()`, `repinViewport()` and the `desktop-1440` preset keep the display's pixel ratio instead of forcing 1. Cross-origin frames and clicks at their reported coordinates stay consistent with the page's scale. On a 2× display, screenshots of a requested size and of `desktop-1440` have twice the CSS dimensions; at 1× they are unchanged. Phone and tablet presets keep their fixed scales.
 
 ## 0.5.5
 
