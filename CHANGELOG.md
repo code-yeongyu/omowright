@@ -4,6 +4,13 @@
 
 ### Changed
 
+- Every picture and recording renders `data-sensitive` elements as a black box.
+- `session.screenshot()` syncs by itself, so call `cooperate("sync")` again before the next action. It rejects while a person is using the tab.
+
+## 0.6.0
+
+### Changed
+
 - `page.setViewportSize()`, `repinViewport()` and the `desktop-1440` preset keep the display's pixel ratio instead of forcing 1. Cross-origin frames and clicks at their reported coordinates stay consistent with the page's scale. On a 2× display, screenshots of a requested size and of `desktop-1440` have twice the CSS dimensions; at 1× they are unchanged. Phone and tablet presets keep their fixed scales.
 
 ## 0.5.5

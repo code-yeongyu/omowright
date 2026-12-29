@@ -10,16 +10,15 @@
 // hidden so nothing overflowing the box shows. The style is injected into the document, every
 // open shadow root and every same-origin iframe document, because a light-DOM stylesheet
 // reaches none of those; a shadow root's copy blanks content under a marked host through
-// :host(). A capture on a page without a marked element mutates nothing. Three limits are stated
-// in TOOLS.md: a marker inside a cross-origin frame's own document is unreachable from the
-// parent page (marking the iframe itself does blank it); a marked `display: contents` host with
+// :host(). A capture on a page without a marked element mutates nothing. A page
+// passes one evaluator per frame besides its own, so a marker inside a frame of any origin is
+// covered. The limits are stated in TOOLS.md: an attached session evaluates in the top document
+// only, so there a cross-origin iframe is marked itself; a marked `display: contents` host with
 // a closed shadow root generates no box for the filter to act on and its closed root cannot be
 // styled, so its shadow content paints in clear; and an author `!important` inline style on a
 // marked element outranks any stylesheet, so a page can defeat the blanking by fighting its own
-// marker. The BSK daemon capture is the one path that does not go through
-// this: its screenshot tool is a cooperation-exempt read while evaluate is a gated action
-// needing the single-use context of the latest cooperate sync, so blanking there cannot run
-// without invalidating the caller's own context (TOOLS.md carries that caveat).
+// marker. The callers are the page's screenshots, PDFs and recordings (core.ts) and the
+// screenshots of an attached session (bsk/screenshot.ts).
 
 export const SENSITIVE_BLANK_STYLE_ID = "omowright-sensitive-blank";
 
@@ -56,10 +55,17 @@ const SENSITIVE_BLANK_CSS = [
 // left. A release whose acquire never took a hold (a capture that found no marker) is a no-op.
 const SENSITIVE_BLANK_HOLDERS = "data-omowright-holders";
 
+// Where an expression runs. "page" is the top document, whose walk also enters same-origin
+// iframe documents; "frame" is one frame's own document, blanked by itself under its own style
+// id, so its hold and a hold the page's walk takes on the same document never share a style.
+export type SensitiveBlankScope = "page" | "frame";
+
+const styleId = (scope: SensitiveBlankScope) =>
+  scope === "page" ? SENSITIVE_BLANK_STYLE_ID : `${SENSITIVE_BLANK_STYLE_ID}-frame`;
+
 // Collects every root a light-DOM stylesheet cannot reach: the document, open shadow roots
-// and same-origin iframe documents, recursively; cross-origin frame documents are unreachable
-// and stay unstyled (TOOLS.md).
-const SENSITIVE_BLANK_ROOT_WALK = `
+// and, for the page, same-origin iframe documents, recursively.
+const rootWalk = (scope: SensitiveBlankScope) => `
   const roots = [];
   const visit = (root) => {
     roots.push(root);
@@ -67,7 +73,7 @@ const SENSITIVE_BLANK_ROOT_WALK = `
     for (let i = 0; i < elements.length; i += 1) {
       const element = elements[i];
       if (element.shadowRoot) visit(element.shadowRoot);
-      if (element.tagName === "IFRAME" || element.tagName === "FRAME") {
+      if (${scope === "page"} && (element.tagName === "IFRAME" || element.tagName === "FRAME")) {
         let inner = null;
         try { inner = element.contentDocument; } catch (error) { inner = null; }
         if (inner) visit(inner);
@@ -86,9 +92,13 @@ export type SensitiveBlankMode = "capture" | "recording";
 // nothing to blank (nothing mutated), or an "error: ..." string when the page threw, so a page
 // fault is told apart from a transport failure. The holder list changes last, after every
 // style is in place.
-export function sensitiveBlankInjectExpression(token: string, mode: SensitiveBlankMode = "capture"): string {
-  return `(() => { try {${SENSITIVE_BLANK_ROOT_WALK}
-  const id = ${JSON.stringify(SENSITIVE_BLANK_STYLE_ID)};
+export function sensitiveBlankInjectExpression(
+  token: string,
+  mode: SensitiveBlankMode = "capture",
+  scope: SensitiveBlankScope = "page",
+): string {
+  return `(() => { try {${rootWalk(scope)}
+  const id = ${JSON.stringify(styleId(scope))};
   const css = ${JSON.stringify(SENSITIVE_BLANK_CSS)};
   if (${mode === "capture"} && !roots.some((root) => root.querySelector(${JSON.stringify(SENSITIVE_BLANK_MARKER)}))) return false;
   let top = null;
@@ -112,9 +122,9 @@ export function sensitiveBlankInjectExpression(token: string, mode: SensitiveBla
 
 // Evaluates to the number of style elements removed: 0 while another holder still holds or
 // when the token never held.
-export function sensitiveBlankRemoveExpression(token: string): string {
-  return `(() => {${SENSITIVE_BLANK_ROOT_WALK}
-  const id = ${JSON.stringify(SENSITIVE_BLANK_STYLE_ID)};
+export function sensitiveBlankRemoveExpression(token: string, scope: SensitiveBlankScope = "page"): string {
+  return `(() => {${rootWalk(scope)}
+  const id = ${JSON.stringify(styleId(scope))};
   const top = document.querySelector("#" + id);
   if (top) {
     const holders = (top.getAttribute(${JSON.stringify(SENSITIVE_BLANK_HOLDERS)}) || "").split(" ").filter(Boolean);
@@ -138,44 +148,79 @@ export function sensitiveBlankRemoveExpression(token: string): string {
 
 export type SensitiveBlankEvaluate = (expression: string) => Promise<unknown>;
 
-async function acquireSensitiveBlanking(evaluate: SensitiveBlankEvaluate, token: string, mode: SensitiveBlankMode) {
+/** One document to blank; an evaluator of a frame that is gone answers false. */
+export interface SensitiveBlankDocument {
+  readonly scope: SensitiveBlankScope;
+  readonly evaluate: SensitiveBlankEvaluate;
+}
+
+async function acquireOne({ evaluate, scope }: SensitiveBlankDocument, token: string, mode: SensitiveBlankMode) {
   let result: unknown;
   try {
-    result = await evaluate(sensitiveBlankInjectExpression(token, mode));
+    result = await evaluate(sensitiveBlankInjectExpression(token, mode, scope));
   } catch (error) {
     // A transport failure (a timeout on a busy renderer) does not stop the injection from
     // running later; a release queued behind it on the same session undoes it in order, so a
     // late injection never stays in the page, and one that took no hold releases nothing. It is
     // not awaited: the caller's budget is spent.
-    void evaluate(sensitiveBlankRemoveExpression(token)).catch(() => {});
+    void evaluate(sensitiveBlankRemoveExpression(token, scope)).catch(() => {});
     throw error;
   }
   if (typeof result === "string") throw new Error(`sensitive blanking failed in the page: ${result}`);
   return result === true;
 }
 
-async function releaseSensitiveBlanking(evaluate: SensitiveBlankEvaluate, token: string) {
+// Answers the documents that took a hold. One document that cannot be blanked fails the whole
+// acquire, after the holds the others took are released.
+async function acquireSensitiveBlanking(
+  documents: readonly SensitiveBlankDocument[],
+  token: string,
+  mode: SensitiveBlankMode,
+): Promise<SensitiveBlankDocument[]> {
+  const results = await Promise.allSettled(documents.map((document) => acquireOne(document, token, mode)));
+  const held = documents.filter((_, index) => {
+    const result = results[index];
+    return result?.status === "fulfilled" && result.value;
+  });
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) {
+    await releaseSensitiveBlanking(held, token);
+    throw failure.reason;
+  }
+  return held;
+}
+
+async function releaseSensitiveBlanking(documents: readonly SensitiveBlankDocument[], token: string) {
   // A removal that fails means the page (and the style with it) is already gone, or the page is
   // busy and the queued removal still runs; this is the same dead-target cleanup readCapture
   // performs for screenshot_release.
-  await evaluate(sensitiveBlankRemoveExpression(token)).catch(() => {});
+  await Promise.all(
+    documents.map(({ evaluate, scope }) => evaluate(sensitiveBlankRemoveExpression(token, scope)).catch(() => {})),
+  );
+}
+
+export interface SensitiveBlankCaptureOptions {
+  /** Wait for the blanked page to paint, for a capture that may read an already composed frame. */
+  readonly painted?: boolean;
 }
 
 // Runs capture() with every reachable data-sensitive element blanked, restoring the page
-// exactly afterwards, also when the capture throws. A page with no marked element pays one
+// exactly afterwards, also when the capture throws. A document with no marked element pays one
 // read-only evaluate and no mutation; a capture that cannot blank fails instead of capturing.
-// Callers pass their own evaluate (bounded by their own timeout) so the helper owns no
-// transport; core.ts routes every Page.captureScreenshot through it.
+// Callers pass their own evaluators (bounded by their own timeout) so the helper owns no
+// transport. The first document is the page's own.
 export async function withSensitiveBlanking<T>(
-  evaluate: SensitiveBlankEvaluate,
+  documents: readonly SensitiveBlankDocument[],
   capture: () => Promise<T>,
+  { painted = false }: SensitiveBlankCaptureOptions = {},
 ): Promise<T> {
   const token = crypto.randomUUID();
-  if (!(await acquireSensitiveBlanking(evaluate, token, "capture"))) return await capture();
+  const held = await acquireSensitiveBlanking(documents, token, "capture");
   try {
+    if (painted && held.length > 0) await documents[0]?.evaluate(SENSITIVE_BLANK_PAINTED);
     return await capture();
   } finally {
-    await releaseSensitiveBlanking(evaluate, token);
+    await releaseSensitiveBlanking(held, token);
   }
 }
 
@@ -201,26 +246,34 @@ const SENSITIVE_BLANK_PAINTED = `new Promise((resolve) => {
   requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(true); }));
 })`;
 
-export async function holdSensitiveBlanking(evaluate: SensitiveBlankEvaluate): Promise<SensitiveBlankHold> {
+// The documents are listed again on every refresh, so a frame that appeared since is held too.
+export async function holdSensitiveBlanking(
+  listDocuments: () => readonly SensitiveBlankDocument[],
+): Promise<SensitiveBlankHold> {
   const token = crypto.randomUUID();
-  await acquireSensitiveBlanking(evaluate, token, "recording");
+  const documents = listDocuments();
+  await acquireSensitiveBlanking(documents, token, "recording");
   try {
-    await evaluate(SENSITIVE_BLANK_PAINTED);
+    await documents[0]?.evaluate(SENSITIVE_BLANK_PAINTED);
   } catch (error) {
-    await releaseSensitiveBlanking(evaluate, token);
+    await releaseSensitiveBlanking(documents, token);
     throw error;
   }
-  let refreshing = false;
+  let refreshing: Promise<unknown> | undefined;
   return {
     refresh() {
-      if (refreshing) return;
-      refreshing = true;
-      void evaluate(sensitiveBlankInjectExpression(token, "recording"))
-        .catch(() => {})
-        .finally(() => {
-          refreshing = false;
-        });
+      refreshing ??= Promise.allSettled(
+        listDocuments().map(({ evaluate, scope }) =>
+          evaluate(sensitiveBlankInjectExpression(token, "recording", scope)),
+        ),
+      ).finally(() => {
+        refreshing = undefined;
+      });
     },
-    release: async () => await releaseSensitiveBlanking(evaluate, token),
+    // A refresh in flight could take a hold after the release passed its document.
+    release: async () => {
+      await refreshing;
+      await releaseSensitiveBlanking(listDocuments(), token);
+    },
   };
 }

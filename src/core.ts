@@ -57,7 +57,12 @@ import {
   resolveSecret,
   splitSecretForBoxes,
 } from "./fill-secret.ts";
-import { holdSensitiveBlanking, type SensitiveBlankHold, withSensitiveBlanking } from "./sensitive-blank.ts";
+import {
+  holdSensitiveBlanking,
+  type SensitiveBlankDocument,
+  type SensitiveBlankHold,
+  withSensitiveBlanking,
+} from "./sensitive-blank.ts";
 import {
   annotatedScreenshot,
   type AnnotatedScreenshotOptions,
@@ -1050,6 +1055,8 @@ export interface FrameWalkEntry {
   parentFrameId: string | null;
   depth: number;
 }
+
+const SENSITIVE_BLANK_WORLD = `omowright-sensitive-blank`;
 
 function isContextDestroyedError(xn: unknown) {
   let jn = xn instanceof Error ? xn.message : String(xn);
@@ -6294,7 +6301,7 @@ class OmOVideo {
       await ei.ready();
       let si: SensitiveBlankHold;
       try {
-        si = await holdSensitiveBlanking((expression) => this.#e.evaluate(expression));
+        si = await holdSensitiveBlanking(() => this.#e.sensitiveBlankDocuments());
       } catch (xn) {
         throw (await ei.dispose(), xn);
       }
@@ -7480,19 +7487,17 @@ class OmOPage {
     let qn = jn && jn > 0 ? Date.now() + jn : void 0,
       Jn = () => (qn === void 0 ? jn : Math.max(1, qn - Date.now()));
     return await withSensitiveBlanking(
-      async (expression) => {
-        try {
-          let { result: xn, exceptionDetails: Vn } = await this._sendToTarget(
-            `Runtime.evaluate`,
-            { expression, returnByValue: !0 },
-            { timeoutMs: Jn() },
-          );
-          if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
-          return xn.value;
-        } catch (xn) {
-          throw rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
-        }
-      },
+      this.sensitiveBlankDocuments(Jn).map(({ scope, evaluate }) => ({
+        scope,
+        evaluate: async (expression) => {
+          try {
+            return await evaluate(expression);
+          } catch (xn) {
+            let Vn = rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
+            throw rewriteCaptureScreenshotError(Vn, jn, `sensitive blanking`, `Page.createIsolatedWorld`);
+          }
+        },
+      })),
       async () => {
         try {
           return await this._sendToTarget(`Page.captureScreenshot`, xn, { timeoutMs: Jn() });
@@ -7501,6 +7506,48 @@ class OmOPage {
         }
       },
     );
+  }
+  // Every document a capture of this page paints: its own first, then each frame's, which the page's document may be
+  // unable to enter. A frame is evaluated in a world of its own; one that is gone paints nothing.
+  sensitiveBlankDocuments(timeoutMs: () => number | undefined = () => void 0): SensitiveBlankDocument[] {
+    const run = async (expression: string, contextId?: number, preferredSessionId?: string) => {
+      const { result, exceptionDetails } = await this._sendToTarget(
+        `Runtime.evaluate`,
+        { expression, returnByValue: !0, awaitPromise: !0, contextId },
+        { timeoutMs: timeoutMs(), ...(preferredSessionId === void 0 ? {} : { preferredSessionId }) },
+      );
+      if (exceptionDetails) throw Error(formatRuntimeException(exceptionDetails, `Evaluation failed`));
+      return result.value;
+    };
+    const runInFrame = async (frameId: string, expression: string, retry = !0): Promise<unknown> => {
+      const frame = this.frameManager.getFrame(frameId);
+      if (!frame) return !1;
+      try {
+        const { executionContextId } = await this._sendToTarget(
+          `Page.createIsolatedWorld`,
+          { frameId, worldName: SENSITIVE_BLANK_WORLD },
+          { timeoutMs: timeoutMs(), preferredSessionId: frame.sessionId },
+        );
+        return await run(expression, executionContextId, frame.sessionId);
+      } catch (error) {
+        if (!this.frameManager.getFrame(frameId)) return !1;
+        // The frame loaded another document or moved to another process in between.
+        if (
+          retry &&
+          (isContextDestroyedError(error) || this.frameManager.getFrame(frameId)?.sessionId !== frame.sessionId)
+        )
+          return await runInFrame(frameId, expression, !1);
+        throw error;
+      }
+    };
+    const frames = this.frameManager.collectDescendantFrames(this.frameManager.mainFrameId).slice(1);
+    return [
+      { scope: "page", evaluate: async (expression) => await run(expression) },
+      ...frames.map(({ frameId }): SensitiveBlankDocument => ({
+        scope: "frame",
+        evaluate: async (expression) => await runInFrame(frameId, expression),
+      })),
+    ];
   }
   async annotatedScreenshot(xn: AnnotatedScreenshotOptions = {}): Promise<AnnotatedScreenshotResult> {
     return await annotatedScreenshot(this, xn);
@@ -7564,7 +7611,10 @@ class OmOPage {
         transferMode: `ReturnAsBase64`,
         width: formatPdfLength(xn.width),
       },
-      { data: qn } = await this._sendToTarget(`Page.printToPDF`, Vn),
+      { data: qn } = await withSensitiveBlanking(
+        this.sensitiveBlankDocuments(),
+        async () => await this._sendToTarget(`Page.printToPDF`, Vn),
+      ),
       Jn = Buffer.from(qn, `base64`);
     return (jn && (await mkdir(path.dirname(jn), { recursive: !0 }).catch(() => {}), await writeFile(jn, Jn)), Jn);
   }

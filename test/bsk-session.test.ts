@@ -238,7 +238,7 @@ test("screenshot returns the viewport PNG inline and reassembles full-page captu
   const session = new BskSession(client, { sessionId: "abcd" });
 
   const shot = await session.screenshot({ ref: "e1" });
-  assert.deepEqual(client.calls[0]?.params, { session_id: "abcd", ref: "e1" });
+  assert.deepEqual(client.calls.find((c) => c.method === "tool.screenshot")?.params, { session_id: "abcd", ref: "e1" });
   assert.equal(Buffer.compare(shot.buffer, png), 0);
   assert.deepEqual(
     { width: shot.width, height: shot.height, format: shot.format, captureId: shot.captureId, tabId: shot.tabId },
