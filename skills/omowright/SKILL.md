@@ -138,7 +138,7 @@ Preset and `TOOLS.md` examples import `"omowright"` by name; in a cell, read tho
 - Take refs from the latest snapshot and pass them straight to `page.locator("e1")`, never into CSS. A ref whose element left the page throws `RefStaleError`: snapshot again.
 - Refs stay page-level. A child-frame ref looks like `f1e3` and still goes to `page.locator("f1e3")`; never fetch a frame handle to click inside an iframe.
 - Dialogs never block: `alert`, `confirm`, `prompt` and `beforeunload` are accepted by default (`confirm() -> true`, `prompt() -> ""`). Change that with `dialogPolicy` on `connectPipe` or `connect`, or with `browser.setDialogPolicy()`; a `page.on("dialog", (d) => d.accept(text))` listener answers in place of the policy. Details in `TOOLS.md`.
-- `goto` waits for meaningful content, not `readyState`: a body plus interactive elements, landmarks or 20 characters of text. A near-empty page times out after 30 s, so use `page.goto(url, { waitUntil: "commit" })` there.
+- `goto` waits for meaningful content, not `readyState`: a body plus interactive elements, landmarks or 20 characters of text. It waits as long as the page's files keep arriving and gives up after 30 s without any data, so do not reload a slow page. A near-empty page never becomes ready: use `page.goto(url, { waitUntil: "commit" })` there.
 - Clean up in the same `finally`: close what you opened (`closeAll()`, `browser.close()`, `session.stop()`), then delete a temp profile dir.
 
 ## Delegating the pixel loop

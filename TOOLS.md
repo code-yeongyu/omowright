@@ -48,7 +48,7 @@ on returned objects. Those are not independently registered kernel tools.
 - `attachPage(targetId)` — attach an existing tab.
 - `await page.bringToFront()` — activate this tab and raise its window. It can
   reject if the page is gone or the browser refuses activation.
-- `page.goto(url, { waitUntil? }?)` — navigate; resolves when interactive by default with the main-frame
+- `page.goto(url, { waitUntil?, timeout? }?)` — navigate; resolves when interactive by default with the main-frame
   document response (the final hop after redirects), or `null` for a
   same-document navigation such as a `#hash` change. `page.reload()`,
   `page.goBack()` and `page.goForward()` resolve the same way once the new
@@ -56,7 +56,8 @@ on returned objects. Those are not independently registered kernel tools.
   no history entry (also `null` when the transport emits no network events).
   The response is the object described under `page.on("request" | "response")`;
   its body stays readable after the call. `waitUntil` accepts `commit`,
-  `domcontentloaded`, `load`, `networkidle`, `interactive` or `stable`.
+  `domcontentloaded`, `load`, `networkidle`, `interactive` or `stable`. `timeout` (30 s) is, for `interactive`
+  and `stable`, how long the page may receive nothing; while its files still arrive, `goto` waits up to 15 min.
 - `page.waitForURL(url, { timeout?, waitUntil? })` — wait until the page URL
   matches a Playwright glob (`**` crosses `/`, `*` does not, `{a,b}` is a
   choice, `?` is a literal question mark), a RegExp, or a predicate

@@ -4,6 +4,13 @@
 
 ### Changed
 
+- `page.goto()` and `newTab()` no longer give up on a page that is still arriving. The 30 s now count the time without any new data; a page that keeps receiving is waited for, up to 15 minutes. `page.goto(url, { timeout })` sets that time.
+- A browser started by omowright gets `--disable-features=BackgroundResourceFetch`, added to the features you already disable. With it Chromium reports a script's data as it arrives. In a browser you attach to, a large script can still look silent.
+
+## 0.6.0
+
+### Changed
+
 - `page.setViewportSize()`, `repinViewport()` and the `desktop-1440` preset keep the display's pixel ratio instead of forcing 1. Cross-origin frames and clicks at their reported coordinates stay consistent with the page's scale. On a 2× display, screenshots of a requested size and of `desktop-1440` have twice the CSS dimensions; at 1× they are unchanged. Phone and tablet presets keep their fixed scales.
 
 ## 0.5.5

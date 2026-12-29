@@ -13,6 +13,18 @@ export function windowArgs(args: readonly string[]) {
   return hasStartup ? args : [...args, "--no-startup-window"];
 }
 
+const DISABLE_FEATURES = "--disable-features=";
+// Chromium fetches scripts off the main thread and reports them only when they are complete, so a page that is still
+// loading over a slow line looks dead. Without that feature the data is reported as it arrives (navigation-progress.ts).
+const BACKGROUND_FETCH = "BackgroundResourceFetch";
+
+/** The switches a browser started here gets. Chromium obeys only the last `--disable-features`, so ours joins it. */
+export function launchArgs(args: readonly string[]) {
+  const last = args.findLastIndex((arg) => arg.startsWith(DISABLE_FEATURES));
+  if (last === -1) return windowArgs([...args, DISABLE_FEATURES + BACKGROUND_FETCH]);
+  return windowArgs(args.with(last, `${args[last]},${BACKGROUND_FETCH}`));
+}
+
 export function assertManagedArgs(
   args: readonly string[],
   options: { profileDir?: string | undefined; userDataDir?: string | undefined; profileName?: string | undefined } = {},
