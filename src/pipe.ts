@@ -11,7 +11,7 @@ import {
   writeBrowserPidFile,
 } from "./browser-process.ts";
 import { BrowserConnection } from "./connection.ts";
-import { assertManagedArgs, managedLaunch, windowArgs } from "./managed-launch.ts";
+import { assertManagedArgs, managedLaunch, launchArgs } from "./managed-launch.ts";
 import { Dialog, answerWithPolicy, normalizeDialogPolicy } from "./dialog-policy.ts";
 import type { DialogOpeningParams, DialogPolicy } from "./dialog-policy.ts";
 import type { CdpCommandErrorDetails } from "./cdp-errors.ts";
@@ -229,10 +229,10 @@ export class PipeCdpClient implements CdpTransport {
     // bounded tail kept for launch diagnostics.
     const stdio: StdioOptions = ["ignore", "pipe", "pipe", "pipe", "pipe"];
     const managed = process.platform === "darwin" ? managedLaunch(this.#browserArgs) : null;
-    const launchArgs = windowArgs(managed?.browserArgs ?? this.#browserArgs);
-    const profileDir = profileDirFromArgs(launchArgs);
+    const switches = launchArgs(managed?.browserArgs ?? this.#browserArgs);
+    const profileDir = profileDirFromArgs(switches);
     if (!managed) await reapOrphanedBrowser(profileDir);
-    const child = spawn(this.#browserPath, [...launchArgs, "--remote-debugging-pipe"], {
+    const child = spawn(this.#browserPath, [...switches, "--remote-debugging-pipe"], {
       detached: browserSpawnDetached,
       ...this.#spawnOptions,
       stdio,

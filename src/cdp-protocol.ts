@@ -280,6 +280,7 @@ export interface CdpEventPayloads {
     canceled?: boolean;
     blockedReason?: string;
   };
+  "Network.dataReceived": { requestId: string; timestamp: number; dataLength: number; encodedDataLength: number };
   "Network.loadingFinished": { requestId: string; timestamp: number; encodedDataLength: number };
   "Network.requestWillBeSent": {
     requestId: string;
