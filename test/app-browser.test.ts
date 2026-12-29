@@ -2,7 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -228,5 +238,23 @@ test(
         execFileSync("pkill", ["-KILL", "-f", "--", marker], { stdio: "ignore" });
       } catch {}
     }
+  },
+);
+
+test(
+  "an existing profile folder that is open, or a link, is refused and left as it is",
+  { skip: process.platform === "win32" && "POSIX mode bits" },
+  async (t) => {
+    const open = tempDir(t);
+    const profile = path.join(open, "profile");
+    mkdirSync(profile);
+    chmodSync(profile, 0o755);
+    const start = (dir: string) => launchAppBrowser({ dir, headless: true, browserPath: path.join(dir, "missing") });
+    await assert.rejects(start(open), /profile folder .* has mode 0755 instead of 0700/);
+    assert.equal(statSync(profile).mode & 0o777, 0o755);
+
+    const linked = tempDir(t);
+    symlinkSync(tempDir(t), path.join(linked, "profile"));
+    await assert.rejects(start(linked), /profile folder .* is not a real folder/);
   },
 );

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 
 const TMUTIL = "/usr/bin/tmutil";
 const COMMAND_TIMEOUT_MS = 1_000;
@@ -41,7 +41,7 @@ function clearWarning(marker: string): void {
   } catch {}
 }
 
-function warnOnce(marker: string, folder: string, warn: (line: string) => void): void {
+function warnOnce(marker: string, folders: readonly string[], warn: (line: string) => void): void {
   try {
     writeFileSync(marker, "", { mode: 0o600, flag: "wx" });
   } catch {
@@ -49,17 +49,21 @@ function warnOnce(marker: string, folder: string, warn: (line: string) => void):
   }
   warnedInProcess.add(marker);
   try {
-    warn(`[app-browser] could not exclude ${folder} from backups; it may be included in backups`);
+    warn(`[app-browser] could not exclude ${folders.join(" and ")} from backups; it may be included in backups`);
   } catch {}
 }
 
-export async function ensureBackupExcluded(profileDir: string, options: BackupExclusionOptions = {}): Promise<void> {
+/** Keeps each folder out of Time Machine and reads that back; the once-only warning is remembered in `stateDir`. */
+export async function ensureBackupExcluded(
+  stateDir: string,
+  folders: readonly string[],
+  options: BackupExclusionOptions = {},
+): Promise<void> {
   const platform = options.platform ?? process.platform;
   if (platform !== "darwin") return;
-  const folder = resolvePath(profileDir);
   const run = options.run ?? runTmutil;
   const warn = options.warn ?? console.warn;
-  const marker = join(dirname(folder), WARNING_FILE);
+  const marker = join(resolvePath(stateDir), WARNING_FILE);
   const tmutil = async (args: string[]) => {
     try {
       return await run({ file: TMUTIL, args, timeoutMs: COMMAND_TIMEOUT_MS });
@@ -67,14 +71,12 @@ export async function ensureBackupExcluded(profileDir: string, options: BackupEx
       return null;
     }
   };
-  if (isExcluded(await tmutil(["isexcluded", folder]))) {
-    clearWarning(marker);
-    return;
-  }
-  const marked = await tmutil(["addexclusion", folder]);
-  if (marked !== null && isExcluded(await tmutil(["isexcluded", folder]))) {
-    clearWarning(marker);
-    return;
-  }
-  warnOnce(marker, folder, warn);
+  const exclude = async (folder: string) => {
+    if (isExcluded(await tmutil(["isexcluded", folder]))) return true;
+    return (await tmutil(["addexclusion", folder])) !== null && isExcluded(await tmutil(["isexcluded", folder]));
+  };
+  const included: string[] = [];
+  for (const folder of folders.map((name) => resolvePath(name))) if (!(await exclude(folder))) included.push(folder);
+  if (included.length === 0) clearWarning(marker);
+  else warnOnce(marker, included, warn);
 }

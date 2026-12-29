@@ -309,12 +309,15 @@ await app.close();
 - The profile lives in `<dir>/profile` (mode `0700`); the browser is driven over
   a pipe, never a debugging port, and keeps its own identity (no user agent or
   automation flag).
-- On macOS, keep `dir` outside iCloud-synced folders; cookies in such a profile
-  are protected by the folder's permissions, not by the login keychain, and are
-  readable by the same user of the computer. The profile folder is excluded
-  from backups at each start when possible; if that fails the browser still
-  starts and prints one warning for that folder. Crash state is kept in a
-  `crashpad` folder beside the profile.
+- A profile folder that already exists must be a real folder of the same user with
+  mode `0700`; otherwise the launch fails and says what to change.
+- On macOS, cookies in such a profile are encrypted with a fixed key, not one from
+  the login keychain: the folder's permissions and its exclusion from backups
+  protect them, and the same user of the computer can read them. Keep `dir` out of
+  Desktop, Documents and other folders iCloud may sync.
+- On macOS, the profile and the `crashpad` folder beside it are excluded from
+  backups at each start, a named profile with its whole folder. If that fails the
+  browser still starts and prints one warning.
 - Headed by default. On Linux without `DISPLAY` or `WAYLAND_DISPLAY` it starts a
   private Xvfb (no TCP listener, cookie in `<dir>`) and `close()` stops it;
   `headless: true` skips the display. macOS and Windows draw a normal window.
