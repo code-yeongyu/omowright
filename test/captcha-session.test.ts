@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,28 +16,34 @@ const html = `<!doctype html><body style="margin:0;height:3000px">
 <div id="handle" style="position:absolute;left:100px;top:400px;width:40px;height:40px;background:rgb(0,102,204)"></div>
 <div id="cut" style="position:absolute;left:100px;top:560px;width:300px;height:200px"></div>`;
 
-const profile = mkdtempSync(path.join(tmpdir(), "omowright-captcha-session-"));
-let browser: Awaited<ReturnType<typeof connectPipe>> | undefined;
-let page: Awaited<ReturnType<ReturnType<typeof createAgentTabs>["create"]>>["page"];
+const live = { skip: !SHELL && "no chromium binary found", timeout: 60_000 };
 
-before(async () => {
-  if (!SHELL) return;
-  browser = await connectPipe({
-    browserPath: SHELL,
-    browserArgs: ["--headless", "--no-first-run", `--user-data-dir=${profile}`],
-    storageRoot: profile,
-  });
-  ({ page } = await createAgentTabs(browser).create("about:blank"));
-  await page.setViewportSize({ width: 800, height: 600 });
-  await page.goto(`data:text/html,${encodeURIComponent(html)}`);
-});
-after(async () => {
-  await browser?.close();
-  removeTreeSync(profile);
-});
+type Page = Awaited<ReturnType<ReturnType<typeof createAgentTabs>["create"]>>["page"];
+
+async function withWidgetPage(run: (page: Page) => Promise<void>) {
+  assert.ok(SHELL);
+  const profile = mkdtempSync(path.join(tmpdir(), "omowright-captcha-session-"));
+  try {
+    const browser = await connectPipe({
+      browserPath: SHELL,
+      browserArgs: ["--headless", "--no-first-run", `--user-data-dir=${profile}`],
+      storageRoot: profile,
+    });
+    try {
+      const { page } = await createAgentTabs(browser).create("about:blank");
+      await page.setViewportSize({ width: 800, height: 600 });
+      await page.goto(`data:text/html,${encodeURIComponent(html)}`);
+      await run(page);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    removeTreeSync(profile);
+  }
+}
 
 // The daemon is the boundary: scripts run in the real page, input is recorded as the extension would receive it.
-function attached({ refusedSyncs = [] }: { refusedSyncs?: number[] } = {}) {
+function attached(page: Page, refusedSyncs: readonly number[] = []) {
   let syncs = 0;
   const client = stubClient({
     "tool.cooperate": ({ action }: { action: string }) => {
@@ -67,13 +73,9 @@ function attached({ refusedSyncs = [] }: { refusedSyncs?: number[] } = {}) {
   return { captcha, drags };
 }
 
-test(
-  "click on an attached session presses the frame at the checkbox and pins the frame it measured",
-  {
-    skip: !SHELL,
-  },
-  async () => {
-    const { captcha, drags } = attached();
+test("click on an attached session presses the frame at the checkbox and pins the frame it measured", live, () =>
+  withWidgetPage(async (page) => {
+    const { captcha, drags } = attached(page);
     const tree = await captcha.click({ x: 100, y: 200, width: 300, height: 76 }, { settleMs: 0 });
     assert.equal(tree, "observed page");
     assert.deepEqual(drags(), [
@@ -88,62 +90,64 @@ test(
         expect: [{ target: "#widget", field: "attribute", attribute: "src", equals: "about:blank?challenge=1" }],
       },
     ]);
-  },
+  }),
 );
 
-test("drag on an attached session starts at the handle and moves by the distance", { skip: !SHELL }, async () => {
-  const { captcha, drags } = attached();
-  await captcha.drag({ x: 110, y: 420 }, { x: 330, y: 422 }, { steps: 40, holdMs: 120, settleMs: 0 });
-  assert.deepEqual(drags(), [
-    {
-      session_id: "abcd",
-      source: { selector: "#handle", offset: { x: -10, y: 0 } },
-      delta: { x: 220, y: 2 },
-      duration_ms: 640,
-      hold_ms: 120,
-      context_id: "ctx-2",
-    },
-  ]);
-});
+test("drag on an attached session starts at the handle and moves by the distance", live, () =>
+  withWidgetPage(async (page) => {
+    const { captcha, drags } = attached(page);
+    await captcha.drag({ x: 110, y: 420 }, { x: 330, y: 422 }, { steps: 40, holdMs: 120, settleMs: 0 });
+    assert.deepEqual(drags(), [
+      {
+        session_id: "abcd",
+        source: { selector: "#handle", offset: { x: -10, y: 0 } },
+        delta: { x: 220, y: 2 },
+        duration_ms: 640,
+        hold_ms: 120,
+        context_id: "ctx-2",
+      },
+    ]);
+  }),
+);
 
-test(
-  "a widget still drawing itself delays the press; a change before the measurement stops it",
-  {
-    skip: !SHELL,
-  },
-  async () => {
+test("a widget still drawing itself delays the press; a change before the measurement stops it", live, () =>
+  withWidgetPage(async (page) => {
     const widget = { x: 100, y: 200, width: 300, height: 76 };
-    const settling = attached({ refusedSyncs: [2] });
+    const settling = attached(page, [2]);
     await settling.captcha.click(widget, { settleMs: 0 });
     assert.deepEqual(
       settling.drags().map(({ context_id }) => context_id),
       ["ctx-3"],
     );
     for (const refusedSyncs of [[1], [2, 3, 4]]) {
-      const refused = attached({ refusedSyncs });
+      const refused = attached(page, refusedSyncs);
       await assert.rejects(refused.captcha.click(widget, { settleMs: 0 }), /Page changed while synchronizing/);
       assert.deepEqual(refused.drags(), []);
     }
-  },
+  }),
 );
 
-test("a point on a cut-off element or with approachSteps sends no input", { skip: !SHELL }, async () => {
-  const { captcha, drags } = attached();
-  const cut = { x: 100, y: 560, width: 300, height: 40 };
-  await assert.rejects(captcha.click(cut, { settleMs: 0 }), /scroll the whole widget into view/);
-  await assert.rejects(
-    captcha.click({ x: 100, y: 200, width: 300, height: 76 }, { approachSteps: 3, settleMs: 0 }),
-    /approachSteps/,
-  );
-  assert.deepEqual(drags(), []);
-});
+test("a point on a cut-off element or with approachSteps sends no input", live, () =>
+  withWidgetPage(async (page) => {
+    const { captcha, drags } = attached(page);
+    const cut = { x: 100, y: 560, width: 300, height: 40 };
+    await assert.rejects(captcha.click(cut, { settleMs: 0 }), /scroll the whole widget into view/);
+    await assert.rejects(
+      captcha.click({ x: 100, y: 200, width: 300, height: 76 }, { approachSteps: 3, settleMs: 0 }),
+      /approachSteps/,
+    );
+    assert.deepEqual(drags(), []);
+  }),
+);
 
-test("capture on an attached session is the viewport cut to the bounds", { skip: !SHELL }, async () => {
-  const { captcha } = attached();
-  const image = decodePng(await captcha.capture({ x: 90, y: 400, width: 60, height: 40 }));
-  assert.deepEqual([image.width, image.height], [60, 40]);
-  assert.ok(isColor(pixel(image, 9, 20), [255, 255, 255]));
-  assert.ok(isColor(pixel(image, 10, 20), [0, 102, 204]));
-  assert.ok(isColor(pixel(image, 49, 39), [0, 102, 204]));
-  await assert.rejects(captcha.capture({ x: 900, y: 0, width: 10, height: 10 }), /outside the viewport/);
-});
+test("capture on an attached session is the viewport cut to the bounds", live, () =>
+  withWidgetPage(async (page) => {
+    const { captcha } = attached(page);
+    const image = decodePng(await captcha.capture({ x: 90, y: 400, width: 60, height: 40 }));
+    assert.deepEqual([image.width, image.height], [60, 40]);
+    assert.ok(isColor(pixel(image, 9, 20), [255, 255, 255]));
+    assert.ok(isColor(pixel(image, 10, 20), [0, 102, 204]));
+    assert.ok(isColor(pixel(image, 49, 39), [0, 102, 204]));
+    await assert.rejects(captcha.capture({ x: 900, y: 0, width: 10, height: 10 }), /outside the viewport/);
+  }),
+);
