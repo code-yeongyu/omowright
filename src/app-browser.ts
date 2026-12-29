@@ -46,6 +46,8 @@ export interface AppBrowserOptions {
   readonly browserArgs?: readonly string[];
   /** The page the first tab opens. Default about:blank. */
   readonly url?: string;
+  /** How long `launchAppBrowser` waits for the started browser to answer. Default: 60 s on macOS, otherwise 10 s. */
+  readonly readinessTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
   readonly env?: Env;
   readonly [backupExclusionRunnerCapability]?: BackupExclusionRunner;
@@ -64,6 +66,11 @@ export interface AppBrowser {
 
 export class NoBrowserError extends Error {
   override readonly name = "NoBrowserError";
+}
+
+// macOS checks a browser once, when a new or updated copy first starts, before it can answer.
+export function appReadinessTimeoutMs(platform: NodeJS.Platform): number | undefined {
+  return platform === "darwin" ? 60_000 : undefined;
 }
 
 const NO_BROWSER = "Chrome or Chromium is not installed; install one or pass browserPath";
@@ -226,6 +233,7 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       browserArgs: prepared.args,
       spawnOptions: { env: { ...prepared.env, ...display.env } },
       storageRoot: prepared.profile,
+      readinessTimeoutMs: options.readinessTimeoutMs ?? appReadinessTimeoutMs(prepared.platform),
       [pipePlatformCapability]: prepared.platform,
       [appOwnedProfileCapability]: true,
     });

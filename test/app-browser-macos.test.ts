@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PipeCdpClient, connectPipe, hostAppBrowser, launchAppBrowser } from "../src/index.ts";
+import { appReadinessTimeoutMs } from "../src/app-browser.ts";
 import { pipePlatformCapability } from "../src/internal-capability.ts";
 import { fakeBrowserWrapper, recordingBrowserWrapper } from "./fixtures/browser-wrapper.ts";
 import { readEvents, waitFor } from "./fixtures/browser-lifecycle.ts";
@@ -267,3 +268,19 @@ test("hostAppBrowser close waits for Browser.close to exit before signaling", po
     await hosted.close().catch(() => {});
   }
 });
+
+test(
+  "an app launch on macOS allows 60 s for the first start, and a caller's own limit counts",
+  posixOnly,
+  async (t) => {
+    assert.equal(appReadinessTimeoutMs("darwin"), 60_000);
+    assert.equal(appReadinessTimeoutMs("linux"), undefined);
+    const root = tempDir(t);
+    const silent = path.join(root, "silent-browser");
+    writeFileSync(silent, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
+    await assert.rejects(
+      launchAppBrowser({ dir: root, headless: true, platform: "darwin", browserPath: silent, readinessTimeoutMs: 100 }),
+      /did not become ready/,
+    );
+  },
+);
