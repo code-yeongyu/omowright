@@ -5,14 +5,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { appBrowserPrerequisites, findBrowserBinary, launchAppBrowser, type AppBrowser } from "../src/index.ts";
+import { createAgentTabs, launchAppBrowser, type AppBrowser } from "../src/index.ts";
 import { waitUntil } from "./fixtures/oopif-harness.ts";
 import { removeTreeSync } from "./fixtures/remove-tree.ts";
 
 // Use a private display even when the test runner has its own desktop.
 const env = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
-const browserPath = process.env["FULL_BROWSER_BIN"] || findBrowserBinary() || undefined;
-const skip = process.platform !== "linux" || appBrowserPrerequisites({ browserPath, env }).length > 0;
+const browserPath = process.env["FULL_BROWSER_BIN"];
+const skip = (process.platform !== "linux" || !browserPath) && "needs Linux with FULL_BROWSER_BIN, Xvfb and x11-utils";
 
 async function headed(run: (app: AppBrowser) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "omowright-headed-"));
@@ -40,6 +40,21 @@ test("the first headed page is the only page, with no idle startup window", { sk
       pages.map((target) => target.id),
       [page.targetId],
     );
+  });
+});
+
+test("the page and tab manager track a native window resize", { skip }, async () => {
+  await headed(async ({ connection, page }) => {
+    const tabs = createAgentTabs(connection);
+    const { windowId } = await connection.cdp.send("Browser.getWindowForTarget", { targetId: page.targetId });
+    const initial = await page.evaluate(() => innerWidth);
+    await connection.cdp.send("Browser.setWindowBounds", { windowId, bounds: { width: initial - 100 } });
+    await page.waitForFunction((width) => innerWidth !== width, initial);
+    const width = await page.evaluate(() => innerWidth);
+    // The native event and the renderer's new width can arrive in either order.
+    await waitUntil(async () => tabs.get(page.targetId)?.viewport.width === width, { label: "native tab width" });
+    assert.equal(page.viewportSize()?.width, width);
+    assert.equal(tabs.get(page.targetId)?.viewport.width, width);
   });
 });
 
@@ -102,7 +117,8 @@ test("bringToFront raises the requested window above another visible page", { sk
     await other.goto("data:text/html,<title>SecondWindow</title>", { waitUntil: "load" });
     const top = () => {
       const tree = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8", env: { ...env, ...display.env } });
-      return tree.match(/"(FirstWindow|SecondWindow) - /)?.[1];
+      const windows = [...tree.matchAll(/"(FirstWindow|SecondWindow) - /g)];
+      return windows.length === 2 ? windows[0]?.[1] : undefined;
     };
     await connection.cdp.send("Target.activateTarget", { targetId: other.targetId });
     await waitUntil(async () => top() === "SecondWindow", { label: "second window on top" });
