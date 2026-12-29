@@ -19,7 +19,7 @@ itself selects the next rung — never pause to ask which one.
 | 1. `page.snapshot()` + `page.locator(ref)` | Everything with a usable ref                                                             | Ref is absent, stale, obscured, or the click lands on the wrong node twice |
 | 2. `createCua(page)` coordinates           | Canvas, extension popups, custom controls, drag surfaces                                 | The click misses, or the screenshot and the coordinates disagree           |
 | 3. Pin the viewport, then retry rung 2     | Coordinate drift: window resized, DPI scaled, or the tab was created at a different size | Coordinates land correctly but the widget still refuses input              |
-| 4. `createCaptcha(page)`                   | A challenge widget is what blocks progress                                               | The widget is solved but the flow still stalls                             |
+| 4. `createCaptcha(pageOrSession)`          | A challenge widget is what blocks progress                                               | The widget is solved but the flow still stalls                             |
 | 5. Environment diagnosis                   | Browser-level failure (entitlements, extension service worker, FIDO)                     | Logs name a cause outside the page                                         |
 
 **RUNG 5 ENDS IN A WRITTEN DIAGNOSIS, NEVER A CODE CHANGE.** When the browser log

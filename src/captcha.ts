@@ -1,31 +1,17 @@
-import { compactSnapshot } from "./llm.ts";
-import type { SnapshotResult } from "./llm.ts";
 import { waitForCaptcha } from "./captcha-wait.ts";
 import type { CaptchaWaitOptions } from "./captcha-wait.ts";
 import { defaultCaptchaOcr } from "./captcha-ocr.ts";
+import type { CaptchaBounds, CaptchaDriver, CaptchaPoint } from "./captcha-driver.ts";
+import { delay, pageDriver } from "./captcha-page.ts";
+import type { CaptchaPage } from "./captcha-page.ts";
+import { sessionDriver } from "./captcha-session.ts";
+import type { CaptchaSession } from "./captcha-session.ts";
 
-export interface CaptchaPoint {
-  x: number;
-  y: number;
-}
-
-export interface CaptchaBounds extends CaptchaPoint {
-  width: number;
-  height: number;
-}
+export type { CaptchaBounds, CaptchaPoint } from "./captcha-driver.ts";
+export type { CaptchaPage } from "./captcha-page.ts";
+export type { CaptchaSession } from "./captcha-session.ts";
 
 export type CaptchaOcr = (png: Buffer) => unknown;
-
-export interface CaptchaPage {
-  snapshot(): Promise<string | SnapshotResult>;
-  mouse: {
-    move(x: number, y: number, options?: { steps?: number }): Promise<unknown>;
-    click(x: number, y: number): Promise<unknown>;
-    down(): Promise<unknown>;
-    up(): Promise<unknown>;
-  };
-  screenshot(options: { type: "png"; clip?: CaptchaBounds }): Promise<Buffer>;
-}
 
 export interface CaptchaOptions {
   ocr?: CaptchaOcr | undefined;
@@ -47,8 +33,8 @@ const DEFAULT_DRAG_STEPS = 20;
 const CLICK_SETTLE_MS = 3000;
 const DRAG_SETTLE_MS = 2000;
 const DRAG_HOLD_MS = 200;
-// Checkbox widgets draw the checkbox at the left of their frame.
-const DEFAULT_CLICK_X_FRACTION = 0.15;
+// Measured from the frame's left edge: reCAPTCHA draws its checkbox at 13-41 px, hCaptcha at 17-45 px.
+const CHECKBOX_X = 30;
 
 function validatePoint(point: Partial<CaptchaPoint> | null | undefined): asserts point is CaptchaPoint {
   if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) {
@@ -68,7 +54,7 @@ function defaultClickPoint(bounds: CaptchaBounds) {
   ) {
     throw new RangeError("bounds must have positive finite dimensions and finite edges");
   }
-  return { x: bounds.x + bounds.width * DEFAULT_CLICK_X_FRACTION, y: bounds.y + bounds.height / 2 };
+  return { x: bounds.x + Math.min(CHECKBOX_X, bounds.width / 2), y: bounds.y + bounds.height / 2 };
 }
 
 function validateSteps(steps: number) {
@@ -83,16 +69,17 @@ function validateDelayMs(name: string, value: number) {
   }
 }
 
-function delay(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const driverFor = (target: CaptchaPage | CaptchaSession): CaptchaDriver =>
+  "cooperate" in target ? sessionDriver(target) : pageDriver(target);
 
-export function createCaptcha<P extends CaptchaPage>(page: P, options: CaptchaOptions = {}) {
+/** CAPTCHA input on a page this library drives, or on the user's own browser through a BrowserSkill session. */
+export function createCaptcha<P extends CaptchaPage | CaptchaSession>(page: P, options: CaptchaOptions = {}) {
   const ocr: CaptchaOcr = options.ocr ?? defaultCaptchaOcr(process.env);
+  const driver = driverFor(page);
 
   async function settleAndSnapshot(settleMs: number) {
     await delay(settleMs);
-    return compactSnapshot(await page.snapshot());
+    return driver.read();
   }
 
   return {
@@ -118,9 +105,8 @@ export function createCaptcha<P extends CaptchaPage>(page: P, options: CaptchaOp
       validateDelayMs("settleMs", settleMs);
       if (opts.approachSteps !== undefined) {
         validateSteps(opts.approachSteps);
-        await page.mouse.move(point.x, point.y, { steps: opts.approachSteps });
       }
-      await page.mouse.click(point.x, point.y);
+      await driver.press(point, opts.approachSteps);
       return settleAndSnapshot(settleMs);
     },
 
@@ -133,25 +119,17 @@ export function createCaptcha<P extends CaptchaPage>(page: P, options: CaptchaOp
       validateDelayMs("settleMs", settleMs);
       const holdMs = opts.holdMs === undefined ? DRAG_HOLD_MS : opts.holdMs;
       validateDelayMs("holdMs", holdMs);
-      await page.mouse.move(from.x, from.y);
-      await delay(holdMs);
-      await page.mouse.down();
-      try {
-        await delay(holdMs);
-        for (let i = 1; i <= steps; i++) {
-          const t = i / steps;
-          await page.mouse.move(Math.round(from.x + (to.x - from.x) * t), Math.round(from.y + (to.y - from.y) * t));
-        }
-        await delay(holdMs);
-      } finally {
-        await page.mouse.up();
-      }
+      await driver.slide(from, to, { steps, holdMs });
       return settleAndSnapshot(settleMs);
     },
 
+    /** The challenge as a PNG, for a caller that can look at it. */
+    capture(bounds?: CaptchaBounds) {
+      return driver.capture(bounds);
+    },
+
     async readText(bounds?: CaptchaBounds) {
-      const buffer = await page.screenshot(bounds ? { type: "png", clip: bounds } : { type: "png" });
-      return ocr(buffer);
+      return ocr(await driver.capture(bounds));
     },
   };
 }

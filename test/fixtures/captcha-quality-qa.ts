@@ -126,9 +126,10 @@ export async function runScenario(scenario: string | undefined, evidenceDir: str
       await captcha.click(box, { settleMs: 0 });
       assert.equal(
         await page.evaluate(() => document.querySelector<HTMLInputElement>("#captcha-checkbox")?.checked),
-        false,
-        "legacy center is unchanged",
+        true,
+        "the default click checks the checkbox of the whole widget rectangle",
       );
+      await captcha.click(box, { settleMs: 0 });
       await arm(page, "click");
       await captcha.click(box, { point, approachSteps: 12, settleMs: 0 });
       result.clickEvent = await page.evaluate(() => window.nextInput);

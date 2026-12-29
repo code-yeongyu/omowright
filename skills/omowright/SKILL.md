@@ -60,7 +60,7 @@ Never write a fixed delay (`Bun.sleep`, `setTimeout`, `waitForTimeout`): it fail
 |The request an action triggers|`const got = page.waitForResponse(urlOrPredicate)`, act, `await got`; `snoop.waitFor(match)` with a snoop open|
 |A navigation|`page.waitForURL(globOrRegExp)`, `page.waitForLoadState("networkidle")`|
 |A new tab|`page.waitForEvent("popup")`, subscribed before the click|
-|A person (login, OTP, CAPTCHA)|`requestHuman(page, { prompt, until })`|
+|A person (login, OTP)|`requestHuman(page, { prompt, until })`|
 
 Nothing follows `goto` or `newTab`: both already wait for content. A required interval, such as a rate-limit window, is `await omw.sleep(ms)`, an integer up to 10,000 that says nothing about page readiness. A wait that can outlast one tool call (a person, a deploy, a slow job) is not awaited in that call: start it, hand its completion to your harness's watcher and keep working. Pattern in `references/eval-kernel.md`.
 
@@ -97,7 +97,7 @@ A blocked page is a rung to climb, not a reason to stop and report.
 |1b. `snapshotWithLayers` / `describeLayers`|A blocking overlay explains two identical misses; dismiss it first|`@layers none`, or the overlay is gone and the click still misses|
 |2. `createCua(page)` coordinates|Canvas, extension popups, custom controls|Click misses, or screenshot and coordinates disagree|
 |3. Pin the viewport, retry rung 2|Coordinate drift after a resize, DPI scale, or foreign tab|Coordinates land right but the widget still refuses input|
-|4. `createCaptcha(page)`|A challenge widget is the blocker|Widget solved, flow still stalls|
+|4. `createCaptcha(pageOrSession)`|A challenge widget is the blocker|Widget solved, flow still stalls|
 |5. Read the browser log|Browser-level failure|The log names a cause outside the page|
 
 Two identical failures select the next rung; a third identical attempt is a defect. Verify after every action batch: `snapshot({ diff: true })` for DOM state, a fresh screenshot for visual state. Report a stop only when every rung is exhausted, naming the rung that failed and its evidence. Rung 5 ends in a written diagnosis, never a speculative code change: a browser process problem (a missing entitlement, an extension service-worker failure, FIDO unavailable) is not fixed by editing automation code.
@@ -162,10 +162,10 @@ TASK: Get past the CAPTCHA blocking <url> and return the post-solve state.
 2. connectPipe with the CloakBrowser binary.
 3. Pin the viewport (setDeviceMetricsOverride 1440x900 + refreshViewportSize)
    before computing any coordinate.
-4. createCaptcha(page) - click(bounds) for checkbox widgets, drag(from, to,
+4. createCaptcha(page) - capture(bounds) to look, click(bounds) for checkbox widgets, drag(from, to,
    {steps}) for sliders, readText(bounds) for text (vision model when
    OMOWRIGHT_OCR_API_KEY and OMOWRIGHT_OCR_MODEL are set, else macOS Vision).
-   Image grids: page.annotatedScreenshot() + cua.click per cell.
+   Image grids: capture(bounds), then click(cell) per match.
 5. VERIFY by reading the tree click/drag return for the cleared state; when the
    application exposes an acceptance condition, use captcha.waitFor({ until })
    and count only outcome "matched". Two failures of one

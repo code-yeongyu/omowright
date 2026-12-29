@@ -72,7 +72,8 @@ A `BskSession` is not a page: it has no `goto`, `locator` or `listTargets`. Read
 |Script|`evaluate(expression, {awaitPromise, timeoutMs, unverified})` → `{ok, value, error}`; Agent Window tabs only|
 |Pixels|`screenshot({ref})` → `{buffer, width, height, captureId}`; `screenshot({fullPage: true})` streams the capture back in chunks|
 |Tabs|`tabList({scope: "user"})`, `tabCreate({url})`, `tabSelect(id)`, `tabClose(id)`, `tabBorrow(id)` (the user confirms), `tabReturn(id)`|
-|Humans|`requestHelp({prompt, targets, completionCriteria, timeoutMs})` for login, CAPTCHA, OTP, payment — the extension shows an overlay and waits|
+|Humans|`requestHelp({prompt, targets, completionCriteria, timeoutMs})` for login, OTP, payment — the extension shows an overlay and waits|
+|CAPTCHA|`createCaptcha(session)`: `click`, `drag`, `capture`, `readText`; recipe in `presets/captcha/SKILL.md`|
 |Diagnostics|`console({since})`, `network({since})` (metadata only), `emulate({overrides})`, `resize(w, h)`|
 
 Anything the daemon refuses comes back as a `BskRpcError` with the daemon's `code` (`not_found`, `invalid_params`, `permission_denied`, `timeout`, `cdp_failed`, `user_aborted`, `no_browser_connected`, ...). Long calls can be cancelled: `const h = session.client.callWithHandle(...)`, then `session.client.cancel(h.rpcId)`. The rest of the daemon's tools (dialogs, uploads and downloads, recording, `debug`) are reachable as `session.tool("dialog_accept", { dialog_id })` with the daemon's own parameter names.

@@ -9,7 +9,7 @@ import { optionalProperty } from "./reply-fields.ts";
 import type { BskSession } from "./session.ts";
 import type { SharedTabOptions } from "./shared-tab.ts";
 
-const CSS_PATH_FN = String(function cssPath(el: unknown) {
+export const CSS_PATH_FN = String(function cssPath(el: unknown) {
   if (!(el instanceof Element)) return null;
   if (el.getRootNode() !== document) return null;
   const parts: string[] = [];

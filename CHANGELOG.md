@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+
+- `createCaptcha()` also takes a `connectBrowserSkill()` session, so an agent solves a CAPTCHA in the user's own signed-in browser with the same `click`, `drag`, `readText` and `waitFor`. A press is refused when the widget is partly out of view or its frame changed after it was measured.
+- `captcha.capture(bounds?)` returns the challenge as a PNG, for a model that can look at it.
+
+### Changed
+
+- `captcha.click(bounds)` presses 30 px from the left edge instead of 15% of the width, inside the checkbox reCAPTCHA and hCaptcha draw. Bounds narrower than 60 px are pressed at their center. Pass `point` for any other spot.
+- The CAPTCHA skill names the element to measure for reCAPTCHA, hCaptcha and Turnstile, and login and OTP are the steps for a person, not CAPTCHAs.
+
 ## 0.5.5
 
 ### Changed
