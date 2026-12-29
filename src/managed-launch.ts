@@ -2,6 +2,17 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+// Let the first requested page create the window. Never guess which existing
+// tab is safe to reuse, or suppress a page the caller explicitly asked to open.
+export function windowArgs(args: readonly string[]) {
+  const hasStartup = args.some(
+    (arg, i) =>
+      /^--(?:headless|no-startup-window|app|app-id|restore-last-session)(?:=|$)/.test(arg) ||
+      (!arg.startsWith("-") && args[i - 1] !== "--user-data-dir"),
+  );
+  return hasStartup ? args : [...args, "--no-startup-window"];
+}
+
 export function assertManagedArgs(
   args: readonly string[],
   options: { profileDir?: string | undefined; userDataDir?: string | undefined; profileName?: string | undefined } = {},

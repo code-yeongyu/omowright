@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { appBrowserPrerequisites, findBrowserBinary, launchAppBrowser, type AppBrowser } from "../src/index.ts";
+import { waitUntil } from "./fixtures/oopif-harness.ts";
+import { removeTreeSync } from "./fixtures/remove-tree.ts";
+
+// Use a private display even when the test runner has its own desktop.
+const env = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
+const browserPath = process.env["FULL_BROWSER_BIN"] || findBrowserBinary() || undefined;
+const skip = process.platform !== "linux" || appBrowserPrerequisites({ browserPath, env }).length > 0;
+
+async function headed(run: (app: AppBrowser) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), "omowright-headed-"));
+  try {
+    const app = await launchAppBrowser({
+      dir,
+      env,
+      browserPath,
+      browserArgs: ["--force-device-scale-factor=2", "--site-per-process"],
+    });
+    try {
+      await run(app);
+    } finally {
+      await app.close();
+    }
+  } finally {
+    removeTreeSync(dir);
+  }
+}
+
+test("the first headed page is the only page, with no idle startup window", { skip }, async () => {
+  await headed(async ({ connection, page }) => {
+    const pages = (await connection.listTargets()).filter((target) => target.type === "page");
+    assert.deepEqual(
+      pages.map((target) => target.id),
+      [page.targetId],
+    );
+  });
+});
+
+// At 2×, forcing DPR 1 in the parent can lay out this 400px cross-site frame at 800px.
+// The fixed-size images then start 200px apart and the last two fall outside the frame.
+const cell = `<td><div><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect width='96' height='96' fill='red'/%3E%3C/svg%3E"></div></td>`;
+const grid = `<!doctype html><style>
+body{margin:0}table{width:100%;table-layout:fixed;border-collapse:collapse}
+td{padding:2px}div{position:relative;overflow:hidden;width:96px;height:96px}img{position:absolute}
+</style><table>${`<tr>${cell.repeat(4)}</tr>`.repeat(4)}</table>
+<script>onload = async () => {
+  await Promise.all(Array.from(document.images, image => image.decode()));
+  requestAnimationFrame(() => requestAnimationFrame(() =>
+    parent.postMessage({ width: innerWidth, columns: Array.from(document.images, image => image.getBoundingClientRect().x) }, "*")));
+}</script>`;
+
+test("a headed page keeps all sixteen images inside a 400px cross-site frame at 2x", { skip }, async () => {
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "text/html");
+    response.end(
+      request.url === "/tiles"
+        ? grid
+        : `<!doctype html><title>Grid</title>
+      <script>onmessage = event => document.body.dataset.columns = JSON.stringify(event.data)</script>
+      <iframe width="400" height="400" src="http://localhost:${port}/tiles"></iframe>`,
+    );
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const { port } = address;
+  try {
+    await headed(async ({ page }) => {
+      const url = `http://127.0.0.1:${port}/`;
+      await page.goto(url, { waitUntil: "load" });
+      await page.waitForFunction(() => document.body.dataset["columns"]);
+      const columns = await page.evaluate<string>(() => document.body.dataset["columns"] ?? "");
+      const expected = Array.from({ length: 16 }, (_, i) => 2 + (i % 4) * 100);
+      assert.deepEqual(JSON.parse(columns), { width: 400, columns: expected });
+      assert.equal(await page.evaluate(() => devicePixelRatio), 2);
+      await page.setViewportSize({ width: 804, height: 602 });
+      await page.goto(url, { waitUntil: "load" });
+      const png = await page.screenshot();
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [804, 602]);
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+// The page transport emulates document focus. Only the native stacking order proves which window is on top.
+test("bringToFront raises the requested window above another visible page", { skip }, async () => {
+  await headed(async ({ connection, page, display }) => {
+    await page.goto("data:text/html,<title>FirstWindow</title>", { waitUntil: "load" });
+    const other = await connection.newTab();
+    await other.goto("data:text/html,<title>SecondWindow</title>", { waitUntil: "load" });
+    const top = () => {
+      const tree = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8", env: { ...env, ...display.env } });
+      return tree.match(/"(FirstWindow|SecondWindow) - /)?.[1];
+    };
+    await connection.cdp.send("Target.activateTarget", { targetId: other.targetId });
+    await waitUntil(async () => top() === "SecondWindow", { label: "second window on top" });
+    await page.bringToFront();
+    assert.equal(top(), "FirstWindow");
+  });
+});

@@ -42,6 +42,7 @@ interface FakePage {
   events: Emitter;
   viewport?: Viewport;
   resolveSessionId(): Promise<string>;
+  refreshViewportSize(): Promise<Viewport>;
   setCachedViewportSize(size: Viewport): void;
   on(name: string, fn: Listener): () => boolean;
   goto(url: string): Promise<void>;
@@ -88,6 +89,7 @@ function connection({ headless = true, send = null }: { headless?: boolean; send
     cdp,
     events: new Emitter(),
     resolveSessionId: async () => "session",
+    refreshViewportSize: async () => ({ width: 1192, height: 761 }),
     setCachedViewportSize(size) {
       this.viewport = size;
     },
@@ -137,11 +139,27 @@ test("headed creation attaches directly without stealing focus", async () => {
   const c = connection({ headless: false });
   const tabs = createAgentTabs(c.connection);
   await tabs.ready;
-  await tabs.create();
+  const tab = await tabs.create();
+  assert.deepEqual(tab.viewport, { width: 1192, height: 761 });
+  c.page.events.emit("framenavigated", { frameId: "main", parentFrameId: null });
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(
+    c.cdp.calls.some((call) => call.method === "Emulation.setDeviceMetricsOverride"),
+    false,
+  );
   assert.equal(
     c.cdp.calls.some((call) => call.method === "Target.activateTarget"),
     false,
   );
+});
+
+test("an explicit desktop size is not the native headed default", async () => {
+  const c = connection({ headless: false });
+  const tabs = createAgentTabs(c.connection, { viewport: DEFAULT_AGENT_VIEWPORT });
+  assert.throws(() => createAgentTabs(c.connection), /Conflicting/);
+  await tabs.create();
+  assert.deepEqual(c.page.viewport, DEFAULT_AGENT_VIEWPORT);
 });
 
 // Public parity (#272): a concurrent adopt exposes the owned, unattached tab;

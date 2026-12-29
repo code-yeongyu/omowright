@@ -6,7 +6,7 @@ import type { FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { profileDirFromArgs, terminateChild } from "./browser-process.ts";
-import { managedLaunch } from "./managed-launch.ts";
+import { managedLaunch, windowArgs } from "./managed-launch.ts";
 import { openConnection } from "./connection.ts";
 import type { BrowserConnection, ConnectOptions } from "./connection.ts";
 import type { DialogPolicy } from "./dialog-policy.ts";
@@ -345,7 +345,7 @@ async function launchNamed(name: string, { root, recordPath, lockPath }: Registr
     previousActivePort = await snapshotActivePort(profileDir);
     child = spawn(
       options.browserPath,
-      [...browserArgs, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
+      [...windowArgs(browserArgs), "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0"],
       {
         // A named browser is shared through the registry, so it has to outlive
         // the process that launched it. On Windows libuv puts every non-detached
