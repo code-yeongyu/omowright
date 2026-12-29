@@ -224,8 +224,9 @@ sleep to tune.
 - **Real-profile reads.** `createChromeApi()` exposes MV3-shaped tabs, windows,
   bookmarks, history, downloads and topSites over CDP and profile files; the
   bridge extension in `bridge/extension/` covers what CDP cannot see.
-- **CAPTCHA helpers.** `createCaptcha()` clicks checkboxes, drags sliders and
-  OCRs text regions (a vision model through any OpenAI-compatible endpoint when
+- **CAPTCHA helpers.** `createCaptcha()` clicks checkboxes, drags sliders,
+  captures the challenge and OCRs text regions, on a page or in the user's own
+  browser through a BrowserSkill session (a vision model through any OpenAI-compatible endpoint when
   `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are set, macOS Vision
   otherwise, any `ocr(buffer)` pluggable).
 - **Stealth profiles.** `connectCloakProfile()` pins a CloakBrowser fingerprint

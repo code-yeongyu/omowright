@@ -148,7 +148,10 @@ test("tool description calls resolve to tools, exported functions or the factory
   // Type checking proves the member still exists independently of its spelling in the description.
   const members = new Map<string, readonly string[]>([
     ["createCua", ["getVisibleScreenshot"] satisfies (keyof ReturnType<typeof api.createCua>)[]],
-    ["createCaptcha", ["click", "drag", "readText"] satisfies (keyof ReturnType<typeof api.createCaptcha>)[]],
+    [
+      "createCaptcha",
+      ["click", "drag", "capture", "readText"] satisfies (keyof ReturnType<typeof api.createCaptcha>)[],
+    ],
     ["createRoutes", ["route"] satisfies (keyof ReturnType<typeof api.createRoutes>)[]],
   ]);
   const names = new Set(toolSchemas.map((tool) => tool.name));

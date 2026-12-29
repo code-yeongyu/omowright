@@ -18,8 +18,8 @@ See the [CAPTCHA skill](../presets/captcha/SKILL.md) for the complete API sequen
   predicate. A screenshot, input event, elapsed delay, token, or hidden widget
   alone is not evidence of server acceptance.
 
-`click(bounds)` targets the left-center of the bounds (`x + width * 0.15`,
-vertical middle), where checkbox widgets draw their checkbox, and returns a
+`click(bounds)` targets 30 px from the left of the bounds (vertical middle; the
+center when they are narrower than 60 px), where checkbox widgets draw their checkbox, and returns a
 compact snapshot tree string. Optional `point` targets any location inside the bounds; optional
 positive integer `approachSteps` moves there through intermediate pointer events
 before clicking. That interpolation is not a human-likeness guarantee. All

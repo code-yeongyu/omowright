@@ -1,94 +1,99 @@
 ---
 name: captcha
-description: Get past checkbox, slider, text and image-grid challenge widgets in an authorized automation flow with createCaptcha click, drag and readText, reading the returned snapshot tree to see whether the challenge cleared.
+description: Solve checkbox, slider, text and image-grid CAPTCHAs in an authorized automation flow with createCaptcha, on a page you launched or in the user's own signed-in browser, reading the returned tree to see whether the challenge cleared.
 ---
 
 # Captcha
 
-`const captcha = createCaptcha(page)` gives three methods. `click(bounds)` clicks
-inside a widget rectangle, `drag(from, to)` drags a slider or puzzle piece, and
-`readText(bounds?)` reads the text in a screenshot region. `click` and `drag`
-wait for the page to settle and then return the compact snapshot tree, so the
-caller reads that tree to see whether the challenge cleared and decides what to
-do next. `readText` returns the recognized text or `null`.
+`const captcha = createCaptcha(target)` takes either engine: a `page` this library
+drives, or the `session` from `connectBrowserSkill()`, the user's own browser. The
+calls below are the same on both.
 
 A challenge reaching this skill means the user is not looking at the screen.
 The agent is their hands: read every returned tree, keep working the
 challenge, and hand over only a step that needs the user.
 
-Pin the viewport with `repinViewport(page, DEFAULT_AGENT_VIEWPORT)` before you
-measure anything (see Tips). Every coordinate is in
-top-level viewport CSS pixels.
+|Challenge|Do|
+|---|---|
+|Checkbox|`captcha.click(widget)`|
+|Slider, puzzle|`captcha.drag(handleCenter, targetCenter)`|
+|Text, numbers, a question about a picture|look at `captcha.capture(image)` yourself, or `captcha.readText(image)`, then fill the input|
+|Image grid|look at `captcha.capture(widget)`, `captcha.click(cell)` for each match, then the verify button, until no new round appears|
+|A button or arrows inside a large frame (Arkose)|`captcha.click(button)` with the button's own rectangle, read off `captcha.capture(frame)`|
 
-## Checkbox widgets
+Rectangles are `{x, y, width, height}` in top-level viewport CSS pixels. Measure
+them right before each call, with the whole widget in view, and again after a
+scroll, a resize or a new round.
 
-reCAPTCHA, Turnstile and hCaptcha draw their checkbox at the left of the widget
-frame. Measure the widget or its iframe rectangle and pass it as is: the default
-click lands at the left-center of the bounds, which is the checkbox.
+## Measuring
 
 ```js
 // given: page, captcha (createCaptcha(page))
-const frame = await page.locator('iframe[title*="challenge"]').boundingBox();
-const tree = await captcha.click(frame);
+const widget = await page.locator('iframe[title="reCAPTCHA"]').boundingBox();
+const tree = await captcha.click(widget);
 ```
 
-Read `tree` for the checked or verified state, or for a follow-up challenge.
-When you know the exact target, pass `point`, which must lie inside the bounds:
+|Widget|Element to measure|
+|---|---|
+|reCAPTCHA|`iframe[title="reCAPTCHA"]`|
+|hCaptcha|`iframe[title^="Widget containing checkbox"]`|
+|Turnstile|`.cf-turnstile`: its frame is in a closed shadow root|
+
+A click can open a second frame with an image challenge. Read `tree` for the
+checked state or for that frame, and measure the new frame.
+
+An attached session has no `locator`: measure with `evaluate`, which needs a
+fresh context each time.
 
 ```js
-await captcha.click(frame, { point: { x: frame.x + 28, y: frame.y + frame.height / 2 } });
+// given: session (connectBrowserSkill())
+const { createCaptcha } = await import("omowright");
+const captcha = createCaptcha(session);
+const { context_id: context, observation_id: observation } = await session.cooperate("sync");
+const { value: widget } = await session.evaluate(
+  `(() => { const r = document.querySelector('iframe[title="reCAPTCHA"]').getBoundingClientRect();
+     return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
+  { context, observation },
+);
+const tree = await captcha.click(widget);
 ```
 
-## Slider and puzzle drags
+There, `@eN` refs from `session.observe()` also reach inside the widget's frame. Use
+them to fill an input, and when a press is refused as "covered", which is what a
+frame from the page's own site answers.
 
-Measure the handle and the target (for a puzzle, the gap the piece must fill)
-and drag between their centers:
+## Looking at the challenge
 
-```js
-const tree = await captcha.drag({ x: 412, y: 530 }, { x: 640, y: 530 });
-```
-
-The drag moves to the start, holds, presses, holds, moves in `steps` evenly
-spaced rounded points, holds, releases, then settles. The mouse is released
-even when a move fails. Read the returned tree to see whether the piece locked
-in; if it overshot, re-measure and drag again with the corrected target.
-
-## Text and number captchas
-
-Read the challenge image, then type the answer into its input:
-
-```js
-const imageBox = await page.locator("img.captcha").boundingBox();
-const text = await captcha.readText(imageBox);
-if (text) await page.locator("input[name=captcha]").fill(text);
-```
-
-## Image-grid challenges
-
-Take `page.annotatedScreenshot()`, decide which cells match the prompt, and
-click each with `createCua(page).click({ x, y })`. Then click the verify button and
-check the next annotated screenshot for a new round or the solved state.
+`capture(bounds?)` returns a PNG `Buffer`. Show it to yourself and answer from
+what you see; `readText` is for a run whose model cannot look at images. For a
+slider, the distance is the gap's center minus the handle's center in that image,
+divided by the image's pixels per CSS pixel. A failed slider usually draws a new
+puzzle, so capture it again instead of adjusting the old distance.
 
 ## Methods
 
 - `click(bounds, opts?)` - `bounds` is `{x, y, width, height}` with positive
   finite size. Options:
-  - `point` - an explicit `{x, y}` inside the bounds; default is
-    `{ x: bounds.x + bounds.width * 0.15, y: bounds.y + bounds.height / 2 }`.
+  - `point` - an explicit `{x, y}` inside the bounds. The default is 30 px from
+    the left edge, where checkbox widgets draw the box, or the center of anything
+    narrower than 60 px; vertically it is the middle.
   - `approachSteps` - positive integer; moves to the point through that many
-    intermediate pointer events before clicking. Default: no approach move.
+    intermediate pointer events before clicking. Default: no approach move. A
+    session refuses it.
   - `settleMs` - wait before the snapshot, default 3000, 0 allowed.
 - `drag(from, to, opts?)` - two finite points. Options:
   - `steps` - positive integer number of moves between the points, default 20.
   - `holdMs` - pause before the press, after the press and before the release,
-    default 200, 0 allowed.
+    default 200, 0 allowed. A session waits only after the press, at most 5000.
   - `settleMs` - wait after the release before the snapshot, default 2000,
     0 allowed.
-- `readText(bounds?)` - screenshots the region (the whole viewport when no
-  bounds are given) as PNG and returns the engine's text or `null`.
+- `capture(bounds?)` - a PNG of the region, or of the whole viewport.
+- `readText(bounds?)` - runs OCR on that PNG and returns the text or `null`.
 - `waitFor({ until, timeoutMs?, pollMs?, signal? })` - see below.
 
-Invalid bounds, points, step counts or delays throw before any input is sent.
+Invalid bounds, points, step counts or delays throw before any input is sent. A
+session also sends nothing when the point is on an element that is partly out of
+view, or when the widget frame's `src` changed after the measurement: measure again.
 
 ## OCR engine
 
@@ -112,10 +117,21 @@ This step is optional. When the application exposes a signal that it accepted
 the challenge, wait on it instead of re-reading trees:
 
 ```js
-await captcha.click(frame, { settleMs: 0 });
+await captcha.click(widget, { settleMs: 0 });
 const result = await captcha.waitFor({
   until: (page) => page.evaluate(`document.querySelector("#status")?.dataset.accepted === "true"`),
   timeoutMs: 10000,
+});
+```
+
+On a session, read the signal with `session.read()`, which needs no context.
+`evaluate` is refused while the page is changing, which is exactly when a
+challenge clears. A hidden input reads as empty, so read what the page shows:
+
+```js
+// given: session, captcha (createCaptcha(session))
+await captcha.waitFor({
+  until: async () => (await session.read("#status")).items[0]?.values.text === "Accepted",
 });
 ```
 
@@ -123,12 +139,7 @@ const result = await captcha.waitFor({
 Only a literal `true` from `until` matches; defaults are `timeoutMs` 10000 and
 `pollMs` 100. It sends no input and takes no snapshot.
 
-## Tips
+## Coordinates that drift
 
-- Widgets inside cross-origin iframes are reached by viewport coordinates: measure
-  the iframe element's rectangle from the top-level page and click into it.
-- Use `page.annotatedScreenshot()` to see the current state when a tree is not
-  enough (image grids, puzzle positions, error banners).
-- If coordinates drift between measuring and clicking, pin the viewport with
-  `repinViewport(page, DEFAULT_AGENT_VIEWPORT)` and
-  re-measure after any scroll, resize or reflow.
+On a page you launched, pin the viewport with
+`repinViewport(page, DEFAULT_AGENT_VIEWPORT)` and measure again.

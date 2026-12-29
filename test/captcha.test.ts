@@ -41,10 +41,14 @@ function fixture() {
 }
 
 test("default click lands on the left-center checkbox and returns the snapshot string", async () => {
-  // Default contract: checkbox widgets draw the box at the left of their frame.
+  // Default contract: 30 px from the left is inside the checkbox reCAPTCHA (13-41) and hCaptcha (17-45) draw.
   const { captcha, events } = fixture();
   assert.equal(await captcha.click(bounds, { settleMs: 0 }), "observed page");
-  assert.deepEqual(events, [["click", 65, 80]]);
+  await captcha.click({ x: 20, y: 40, width: 24, height: 24 }, { settleMs: 0 });
+  assert.deepEqual(events, [
+    ["click", 50, 80],
+    ["click", 32, 52],
+  ]);
 });
 
 test("explicit point wins over the default target", async () => {
