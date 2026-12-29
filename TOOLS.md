@@ -132,8 +132,9 @@ on returned objects. Those are not independently registered kernel tools.
   mismatched response restarts from zero. Retries are bounded with growing
   pauses, stalls are retried, and a slow progressing download has no total
   time limit. Byte size and SHA-256 are verified before unpacking; a wrong sum
-  deletes the archive and fails without looping. Unpacking preserves symlinks,
-  executable bits and the macOS app signature (`/usr/bin/ditto`; Windows
+  deletes the archive and fails without looping. The SHA-256
+  identifies the browser: Chrome for Testing carries no publisher's signature on
+  Apple silicon. Unpacking preserves symlinks and executable bits (`/usr/bin/ditto`; Windows
   `SystemRoot\System32\tar.exe`; Linux built-in ZIP extraction), rejects
   entries that escape the target folder, exposes the browser by atomic rename
   and removes the archive after success. Concurrent callers serialize through

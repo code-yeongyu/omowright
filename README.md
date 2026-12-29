@@ -400,7 +400,9 @@ await app.close();
   a mismatch deletes the archive and fails plainly without retrying. The
   finished browser appears by an atomic rename, and the archive is removed
   after success.
-- Unpacking keeps symlinks, executable bits and the macOS app's code signature
+- The SHA-256 in this package is what identifies the browser: Chrome for Testing
+  carries no publisher's signature on Apple silicon.
+- Unpacking keeps symlinks and executable bits
   (`/usr/bin/ditto` with an argument array; Windows `tar.exe` by absolute path
   under `SystemRoot`; Linux built-in ZIP extraction without an extra package).
   Archive entries that try to leave the target folder, including symlinks that
