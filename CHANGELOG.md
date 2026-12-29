@@ -4,7 +4,7 @@
 
 ### Added
 
-- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs the package's pinned Chrome for Testing 159.0.8154.112 build into `dir` and returns `{ path, version }` for `browserPath`. Partial downloads resume with Range and ETag and Content-Range checks, size and SHA-256 are verified before unpacking, symlinks, executable bits and the macOS app signature are preserved, the finished browser appears by atomic rename, concurrent callers share the package lock, and `onProgress` reports downloading, checking, unpacking and done states at most about four times per second. A pinned browser gets no updates by itself; a new version comes with a new version of this package.
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs the package's pinned Chrome for Testing 159.0.8154.112 build into `dir` and returns `{ path, version }` for `browserPath`. Partial downloads resume with Range and ETag and Content-Range checks, size and SHA-256 are verified before unpacking, symlinks and executable bits are preserved, the finished browser appears by atomic rename, concurrent callers share the package lock, and `onProgress` reports downloading, checking, unpacking and done states at most about four times per second. A pinned browser gets no updates by itself; a new version comes with a new version of this package.
 
 ### Changed
 
