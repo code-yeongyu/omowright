@@ -250,11 +250,20 @@ test(
     mkdirSync(profile);
     chmodSync(profile, 0o755);
     const start = (dir: string) => launchAppBrowser({ dir, headless: true, browserPath: path.join(dir, "missing") });
-    await assert.rejects(start(open), /profile folder .* has mode 0755 instead of 0700/);
+    await assert.rejects(start(open), /browser folder .* has mode 0755 instead of 0700/);
     assert.equal(statSync(profile).mode & 0o777, 0o755);
 
     const linked = tempDir(t);
     symlinkSync(tempDir(t), path.join(linked, "profile"));
-    await assert.rejects(start(linked), /profile folder .* is not a real folder/);
+    await assert.rejects(start(linked), /browser folder .* is not a real folder/);
+
+    const crash = tempDir(t);
+    const crashpad = path.join(crash, "crashpad");
+    mkdirSync(crashpad);
+    chmodSync(crashpad, 0o755);
+    await assert.rejects(
+      launchAppBrowser({ dir: crash, headless: true, platform: "darwin", browserPath: path.join(crash, "missing") }),
+      /browser folder .*crashpad has mode 0755 instead of 0700/,
+    );
   },
 );
