@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `page.goto()` and `newTab()` no longer give up on a page that is still arriving. The 30 s now count the time without any new data; a page that keeps receiving is waited for, up to 15 minutes. `page.goto(url, { timeout })` sets that time.
+- A browser started by omowright gets `--disable-features=BackgroundResourceFetch`, added to the features you already disable. With it Chromium reports a script's data as it arrives. In a browser you attach to, a large script can still look silent.
+
 ## 0.6.0
 
 ### Added

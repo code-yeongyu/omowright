@@ -64,6 +64,7 @@ import {
   type AnnotatedScreenshotResult,
 } from "./annotated-screenshot.ts";
 import type { DialogOpeningParams, DialogPolicy } from "./dialog-policy.ts";
+import { navigationPatience, type NavigationPatience } from "./navigation-progress.ts";
 import type { ConsoleApiCalledEvent } from "./console-events.ts";
 import type { ExceptionThrownEvent } from "./page-events.ts";
 import type {
@@ -2145,13 +2146,25 @@ async function waitForNavigationReadiness(
   mode: NavigationReadinessMode = `interactive`,
   timeoutMs: number = ACTION_MAX_WAIT_MS,
   signal?: AbortSignal,
+  patience?: NavigationPatience,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const startedAt = Date.now();
+  const remainingMs = () => patience?.remainingMs() ?? startedAt + timeoutMs - Date.now();
   try {
     return await Promise.race([
-      waitForNavigationReadinessInner(page, mode, timeoutMs, signal),
+      waitForNavigationReadinessInner(page, mode, timeoutMs, remainingMs, signal, patience),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new NavigationReadinessTimeoutError(mode, timeoutMs)), timeoutMs + 1000);
+        const watch = () => {
+          timer = setTimeout(
+            () => {
+              if (remainingMs() > 0) watch();
+              else reject(new NavigationReadinessTimeoutError(mode, timeoutMs));
+            },
+            Math.max(remainingMs(), 0) + 1000,
+          );
+        };
+        watch();
       }),
     ]);
   } finally {
@@ -2193,15 +2206,16 @@ async function waitForNavigationReadinessInner(
   page: OmOPage,
   mode: NavigationReadinessMode,
   timeoutMs: number,
+  remainingMs: () => number,
   signal?: AbortSignal,
+  patience?: NavigationPatience,
 ): Promise<PageProbe> {
   if (isPdfViewerUrl(page.url())) {
     await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, timeoutMs)).catch(() => {});
     return { bodyExists: true, interactiveCount: 0, landmarkCount: 0, textChars: 0, state: "ready" };
   }
-  const deadline = Date.now() + timeoutMs;
   const sessions = collectTrackedSessionIds(page, await page.resolveSessionId().catch(() => undefined));
-  const network = new NetworkTracker(page.cdp, sessions);
+  const network = new NetworkTracker(page.cdp, sessions, () => patience?.received());
   let quietSamples = 0,
     networkStarted: number | null = null,
     navigated = false;
@@ -2211,7 +2225,7 @@ async function waitForNavigationReadinessInner(
   try {
     await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, timeoutMs)).catch(() => {});
     if (mode === "stable") await ensureDomMonitor(page).catch(() => {});
-    while (Date.now() < deadline) {
+    while (remainingMs() > 0) {
       await sleep$12(PROBE_INTERVAL_MS);
       signal?.throwIfAborted();
       try {
@@ -2219,9 +2233,7 @@ async function waitForNavigationReadinessInner(
           navigated = false;
           quietSamples = 0;
           networkStarted = null;
-          await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, Math.max(deadline - Date.now(), 0))).catch(
-            () => {},
-          );
+          await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, Math.max(remainingMs(), 0))).catch(() => {});
           if (mode === "stable") await ensureDomMonitor(page).catch(() => {});
           continue;
         }
@@ -2240,7 +2252,8 @@ async function waitForNavigationReadinessInner(
         }
         // A completed fetch gets a full DOM-quiet window, even if it consumed most
         // of the request budget. An expired request budget still bounds stalled fetches.
-        const settleDeadline = Math.min(deadline, Date.now() + (hasPendingRequests ? 0 : NAVIGATION_NETWORK_BUDGET_MS));
+        const settleDeadline =
+          Date.now() + Math.min(remainingMs(), hasPendingRequests ? 0 : NAVIGATION_NETWORK_BUDGET_MS);
         await waitForNavigationDomQuiet(page, Math.max(settleDeadline - Date.now(), 0));
         if (navigated) continue;
         if (network.captureTrackedRequests(page.url()).size > 0) {
@@ -2255,7 +2268,7 @@ async function waitForNavigationReadinessInner(
         if (!isTransientEvaluationError(error)) throw error;
         quietSamples = 0;
         networkStarted = null;
-        await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, Math.max(deadline - Date.now(), 0)));
+        await waitForDomReady(page, Math.min(DOM_READY_TIMEOUT_MS, Math.max(remainingMs(), 0)));
       }
     }
     throw new NavigationReadinessTimeoutError(mode, timeoutMs);
@@ -2350,7 +2363,16 @@ class NetworkTracker {
   #t: Array<{ (): void; ready?: Promise<unknown> | undefined }> = [];
   #n: Set<string>;
   declare ready: Promise<unknown[]>;
-  constructor(xn: CoreCdpTransport, jn: Iterable<string>) {
+  constructor(xn: CoreCdpTransport, jn: Iterable<string>, onReceived?: () => void) {
+    if (onReceived) {
+      // A stream never ends by itself, so it says nothing about the page's own files still arriving.
+      const received = (event: { requestId: string }, meta: CdpEventMeta) => {
+        const type = this.#e.get(event.requestId)?.resourceType ?? "";
+        if (meta.sessionId && this.#n.has(meta.sessionId) && type !== "Media" && !REQUEST_SKIP_TYPES.has(type))
+          onReceived();
+      };
+      this.#t.push(xn.on("Network.dataReceived", received), xn.on("Network.loadingFinished", received));
+    }
     for (let sessionId of jn) this.#t.push(acquireNetwork(xn, sessionId));
     this.ready = Promise.all(this.#t.map((off) => off.ready));
     ((this.#n = new Set(jn)),
@@ -6555,6 +6577,11 @@ export interface WaitForEventOptions<T> {
 export type LoadState = "load" | "domcontentloaded" | "networkidle" | "commit" | NavigationReadinessMode;
 export interface GotoOptions {
   waitUntil?: LoadState;
+  /**
+   * Default 30 s. For `interactive` and `stable` it is how long the page may receive nothing before the call gives up;
+   * a page whose files still arrive is waited for, up to 15 minutes. For the other states it is the whole wait.
+   */
+  timeout?: number;
 }
 export interface SetContentOptions {
   waitUntil?: string;
@@ -6973,6 +7000,7 @@ class OmOPage {
     const documents = trackDocumentResponses(this, this.frameManager.mainFrameId);
     const readinessController = new AbortController();
     let readiness: Promise<void> | undefined;
+    const timeout = jn.timeout ?? DEFAULT_WAIT_TIMEOUT_MS;
     try {
       await releaseNetwork?.ready;
       await documents.ready;
@@ -6986,11 +7014,12 @@ class OmOPage {
               ? (readiness = waitForNavigationReadiness(
                   this,
                   Vn,
-                  DEFAULT_WAIT_TIMEOUT_MS,
+                  timeout,
                   readinessController.signal,
+                  navigationPatience(timeout),
                 ).then(() => {}))
               : Vn === `networkidle`
-                ? this.#S(DEFAULT_WAIT_TIMEOUT_MS)
+                ? this.#S(timeout)
                 : new Promise<void>((xn, jn) => {
                     let Yn = !1,
                       Zn: ReturnType<typeof setTimeout> | undefined,
@@ -7000,7 +7029,7 @@ class OmOPage {
                       };
                     Zn = setTimeout(() => {
                       ei(() => jn(Error(`Timed out waiting for "${Vn}" after goto`)));
-                    }, DEFAULT_WAIT_TIMEOUT_MS);
+                    }, timeout);
                     let ti = Vn === `load` ? `Page.loadEventFired` : `Page.domContentEventFired`;
                     ((Qn = this.cdp.on(ti, (jn, Vn) => {
                       Vn.sessionId === qn && ei(xn);

@@ -14,7 +14,7 @@ import {
 } from "./browser-process.ts";
 import { blockExternalApps } from "./external-apps.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
-import { windowArgs } from "./managed-launch.ts";
+import { launchArgs } from "./managed-launch.ts";
 import { connectPipe } from "./pipe.ts";
 import { displayPrerequisite, startDisplay, type AppDisplay } from "./virtual-display.ts";
 
@@ -213,7 +213,7 @@ export async function hostAppBrowser(options: AppBrowserOptions): Promise<Hosted
   const prepared = await prepareAppBrowser(options);
   try {
     await reapOrphanedBrowser(prepared.profile);
-    const child = spawn(prepared.browserPath, [...windowArgs(prepared.args), "--remote-debugging-pipe"], {
+    const child = spawn(prepared.browserPath, [...launchArgs(prepared.args), "--remote-debugging-pipe"], {
       detached: browserSpawnDetached,
       env: { ...prepared.env, ...prepared.display.env },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
