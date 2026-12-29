@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { connectPipe } from "../src/index.ts";
-import { appOwnedProfileCapability } from "../src/internal-capability.ts";
+import { appOwnedProfileCapability, pipePlatformCapability } from "../src/internal-capability.ts";
 import { fakeBrowserWrapper } from "./fixtures/browser-wrapper.ts";
 import { waitFor } from "./fixtures/browser-lifecycle.ts";
 
@@ -29,7 +29,7 @@ test("the app marker bypasses managed profiles and never deletes the app profile
     browserPath: wrapper,
     browserArgs: [`--user-data-dir=${profile}`, "--no-first-run", "--use-mock-keychain"],
     storageRoot: profile,
-    platform: "darwin",
+    [pipePlatformCapability]: "darwin",
     spawnOptions: { env: { ...process.env, FAKE_ON_CLOSE: "exit" } },
     [appOwnedProfileCapability]: true,
   });
