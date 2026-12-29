@@ -86,7 +86,13 @@ export type {
 } from "./annotated-screenshot.ts";
 export { FileInputError } from "./file-input.ts";
 export type { FileInputErrorCode } from "./file-input.ts";
-export { NoBrowserError, appBrowserPrerequisites, hostAppBrowser, launchAppBrowser } from "./app-browser.ts";
+export {
+  NoBrowserError,
+  appBrowserPrerequisites,
+  deleteAppProfile,
+  hostAppBrowser,
+  launchAppBrowser,
+} from "./app-browser.ts";
 export type { AppBrowser, AppBrowserOptions, HostedAppBrowser } from "./app-browser.ts";
 export { findBrowserBinary } from "./browser-binary.ts";
 export { createBrowserWorkspace } from "./browser-workspace.ts";

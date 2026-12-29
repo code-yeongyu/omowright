@@ -97,7 +97,7 @@ on returned objects. Those are not independently registered kernel tools.
   `setInputFiles(paths | payload | payloads | null)`: a payload is
   `{ name, mimeType?, buffer }`; `null` clears. A missing path, a directory or a
   target with no file input rejects with `FileInputError` (`code`).
-- `launchAppBrowser({ dir, profileName?, browserPath?, headless?, url? })` — a long-lived
+- `launchAppBrowser({ dir, profileName?, keepPrivate?, browserPath?, headless?, url? })` — a long-lived
   application browser: persistent profile in `<dir>/profile`, pipe transport,
   headed (private Xvfb on a display-less Linux host), non-web schemes blocked.
   Returns `{ connection, page, display, close() }`.
@@ -107,6 +107,9 @@ on returned objects. Those are not independently registered kernel tools.
   one leaves the other open; reopening the same name reuses its state. Supply
   a private app-owned `dir`; no profile discovery, copying or account creation
   takes place. Omit `profileName` to keep using `<dir>/profile`.
+  `keepPrivate: true` is for a named profile that keeps a person's sign-ins: the folder is closed to other
+  users, left out of Time Machine, and refused inside a synced folder. `deleteAppProfile({ dir, profileName })`
+  deletes it, and answers `false` while a browser has it open.
 - `hostAppBrowser({ dir, profileName?, browserPath?, headless? })` — the same preset with the
   raw DevTools pipe handed to the caller: `{ pipe: { readStream, writeStream }, exited, display, close() }`.
   For a host that relays clients over it and keeps sessions of its own; `close()` quits the browser over its
