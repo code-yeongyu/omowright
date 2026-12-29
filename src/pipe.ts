@@ -27,7 +27,7 @@ import type {
 } from "./cdp-protocol.ts";
 import { readProperty } from "./read-property.ts";
 import { NulFrameReader } from "./nul-frames.ts";
-import { appOwnedProfileCapability, targetCreationCapability } from "./internal-capability.ts";
+import { appOwnedProfileCapability, pipePlatformCapability, targetCreationCapability } from "./internal-capability.ts";
 import { SerialEmitter as Emittery } from "./serial-emitter.ts";
 import {
   CdpCommandTimeoutError,
@@ -77,7 +77,7 @@ export interface PipeCdpClientOptions {
   profileDir?: string;
   userDataDir?: string;
   profileName?: string;
-  platform?: NodeJS.Platform | undefined;
+  [pipePlatformCapability]?: NodeJS.Platform;
   [appOwnedProfileCapability]?: boolean;
 }
 
@@ -189,7 +189,7 @@ export class PipeCdpClient implements CdpTransport {
     profileDir,
     userDataDir,
     profileName,
-    platform = process.platform,
+    [pipePlatformCapability]: platform = process.platform,
     [appOwnedProfileCapability]: appProfile = false,
   }: PipeCdpClientOptions) {
     if (!browserPath && !link) throw new TypeError("PipeCdpClient requires browserPath");

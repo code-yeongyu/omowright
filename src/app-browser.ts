@@ -14,7 +14,11 @@ import {
   writeBrowserPidFile,
 } from "./browser-process.ts";
 import { blockExternalApps } from "./external-apps.ts";
-import { appOwnedProfileCapability, backupExclusionRunnerCapability } from "./internal-capability.ts";
+import {
+  appOwnedProfileCapability,
+  backupExclusionRunnerCapability,
+  pipePlatformCapability,
+} from "./internal-capability.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
 import { connectPipe } from "./pipe.ts";
@@ -205,7 +209,7 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       browserArgs: prepared.args,
       spawnOptions: { env: { ...prepared.env, ...display.env } },
       storageRoot: prepared.profile,
-      platform: prepared.platform,
+      [pipePlatformCapability]: prepared.platform,
       [appOwnedProfileCapability]: true,
     });
     const page = await connection.newTab(options.url ?? "about:blank");

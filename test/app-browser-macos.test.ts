@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PipeCdpClient, connectPipe, hostAppBrowser, launchAppBrowser } from "../src/index.ts";
+import { pipePlatformCapability } from "../src/internal-capability.ts";
 import { fakeBrowserWrapper, recordingBrowserWrapper } from "./fixtures/browser-wrapper.ts";
 import { readEvents, waitFor } from "./fixtures/browser-lifecycle.ts";
 
@@ -43,9 +44,11 @@ test("connectPipe on macOS refuses caller-owned profiles and keychain switches",
     { browserArgs: ["--profile-directory=Default"] },
     { browserArgs: ["--profile=Default"] },
     { browserArgs: ["--use-mock-keychain"] },
+    // Naming another system does not open the profile rule.
+    { platform: "linux", browserArgs: ["--user-data-dir=/caller/profile"] },
   ];
   for (const caller of callers) {
-    await assert.rejects(connectPipe({ browserPath: missing, platform: "darwin", ...caller }), {
+    await assert.rejects(connectPipe({ browserPath: missing, [pipePlatformCapability]: "darwin", ...caller }), {
       name: "TypeError",
       message: "Managed Chromium owns its disposable profile and keychain switches",
     });
@@ -59,7 +62,7 @@ test("an ordinary macOS pipe launch uses a removable 0700 throwaway profile", po
   const wrapper = fakeBrowserWrapper(root, logPath, envLogPath);
   const client = new PipeCdpClient({
     browserPath: wrapper,
-    platform: "darwin",
+    [pipePlatformCapability]: "darwin",
     browserArgs: ["--headless"],
     spawnOptions: { env: { ...process.env, FAKE_ON_CLOSE: "exit" } },
   });
