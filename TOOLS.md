@@ -106,12 +106,14 @@ on returned objects. Those are not independently registered kernel tools.
   Each uses its own `<dir>/profiles/<name>/profile` and display state. Closing
   one leaves the other open; reopening the same name reuses its state. Supply
   a private app-owned `dir`; no profile discovery, copying or account creation
-  takes place. Omit `profileName` to keep using `<dir>/profile`. On macOS, keep
-  `dir` outside iCloud-synced folders; cookies in such a profile are protected
-  by the folder's permissions, not by the login keychain, and are readable by
-  the same user of the computer. The profile folder is excluded from backups at
-  each start when possible; a failed exclusion warns once and still starts.
-  Crash state is kept in a `crashpad` folder beside the profile. `browserPath`
+  takes place. Omit `profileName` to keep using `<dir>/profile`. An existing
+  profile folder must be a real folder of the same user with mode `0700`, else
+  the launch fails. On macOS, cookies in such a profile are encrypted with a
+  fixed key, not one from the login keychain: the folder's permissions and its
+  exclusion from backups protect them, and the same user can read them. Keep
+  `dir` out of Desktop, Documents and other folders iCloud may sync. The profile
+  and the `crashpad` folder beside it are excluded from backups at each start; a
+  failed exclusion warns once and still starts. `browserPath`
   may point to a separately installed Chromium-family browser, which an
   application can use to pin a browser version.
 - `hostAppBrowser({ dir, profileName?, browserPath?, headless? })` — the same preset with the
