@@ -30,11 +30,16 @@ export function sync() {
   step = "synced"
 }
 
-// session.drag: the extension refuses a stale context, checks `expect`, then presses at element + offset.
+// session.drag: the extension checks `expect`, refuses a stale context, then presses at element + offset.
 export function drag() {
   if (step !== "synced") return
-  if (!fresh || frame !== measuredFrame) {
+  if (frame !== measuredFrame) {
     step = "refused"
+    return
+  }
+  // Nothing was sent: sync again and press the same element (PRESS_ATTEMPTS bounds it in the code).
+  if (!fresh) {
+    step = "measured"
     return
   }
   const topInViewport = 1 - scrolled
@@ -48,6 +53,11 @@ export function personScrolls() {
   if (personActed) return
   personActed = true
   scrolled = scrolled === 0 ? 1 : 0
+  fresh = false
+}
+
+// Another extension or the page itself changes something else.
+export function pageChanges() {
   fresh = false
 }
 

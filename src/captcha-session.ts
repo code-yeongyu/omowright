@@ -38,9 +38,11 @@ const ANCHOR_FN = String(function measureAnchor(
   };
 });
 
+// `unverified` compares nothing about the page, so other extensions and widgets that keep changing it do not refuse a
+// read; a person using the tab still does.
 async function evaluate(session: CaptchaSession, expression: string): Promise<unknown> {
-  const sync = await session.cooperate("sync");
-  const reply = await session.evaluate(expression, { context: sync.context_id, observation: sync.observation_id });
+  const { context_id } = await session.cooperate("sync");
+  const reply = await session.evaluate(expression, { context: context_id, unverified: true });
   if (optionalProperty(reply, "ok") === false) {
     const text = optionalProperty(optionalProperty(reply, "error"), "text");
     throw new Error(`captcha could not measure the page: ${typeof text === "string" ? text : "unknown error"}`);
@@ -66,22 +68,18 @@ async function anchorAt(session: CaptchaSession, point: CaptchaPoint): Promise<A
   return { selector, offset: { x, y }, frameSrc };
 }
 
-const SYNC_ATTEMPTS = 3;
+const PRESS_ATTEMPTS = 5;
 const SETTLE_TIMEOUT_MS = 2000;
 
-// A widget that is still drawing itself refuses the sync, which sends no input. Syncing again is safe only after the
-// measurement: the press then follows the measured element, while a point measured before a change could be stale.
-async function settledContext(session: CaptchaSession): Promise<string | undefined> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return (await session.cooperate("sync")).context_id;
-    } catch (error) {
-      const settling =
-        error instanceof BskRpcError && optionalProperty(error.data, "reason") === "cooperation_sync_required";
-      if (!settling || attempt === SYNC_ATTEMPTS) throw error;
-      await session.cooperate("wait", { timeoutMs: SETTLE_TIMEOUT_MS });
-    }
-  }
+// The page changed before the press. `dispatched: false` is the extension saying that no input went out, even when it
+// reports the effect as unknown. A false precondition is the swapped widget: never pressed.
+function isBusyPage(error: unknown): error is BskRpcError {
+  return (
+    error instanceof BskRpcError &&
+    optionalProperty(error.data, "reason") === "cooperation_sync_required" &&
+    (optionalProperty(error.data, "effect_state") === "none" || optionalProperty(error.data, "dispatched") === false) &&
+    !error.message.startsWith("Precondition failed")
+  );
 }
 
 async function dragFrom(
@@ -90,20 +88,24 @@ async function dragFrom(
   delta: CaptchaPoint,
   timing: { durationMs: number; holdMs: number },
 ): Promise<void> {
-  const anchor = await anchorAt(session, from);
-  const context = await settledContext(session);
-  await session.drag(
-    { selector: anchor.selector, offset: anchor.offset },
-    {
-      delta,
-      ...timing,
-      context,
-      // The page can swap the widget between the measurement and the press; the extension checks this right before it.
-      ...(anchor.frameSrc === undefined
-        ? {}
-        : { expect: [{ target: anchor.selector, field: "attribute", attribute: "src", equals: anchor.frameSrc }] }),
-    },
-  );
+  const { selector, offset, frameSrc } = await anchorAt(session, from);
+  // The provider can swap the widget after the measurement; the extension checks this right before the press.
+  const expect =
+    frameSrc === undefined
+      ? undefined
+      : [{ target: selector, field: "attribute", attribute: "src", equals: frameSrc } as const];
+  // Trying again is safe only after the measurement: the press follows the measured element, not a point.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const { context_id } = await session.cooperate("sync");
+      await session.drag({ selector, offset }, { delta, ...timing, context: context_id, expect });
+      return;
+    } catch (error) {
+      if (!isBusyPage(error) || attempt === PRESS_ATTEMPTS) throw error;
+      const { ready } = await session.cooperate("wait", { timeoutMs: SETTLE_TIMEOUT_MS });
+      if (ready === false) throw error;
+    }
+  }
 }
 
 const PRESS = { delta: { x: 1, y: 0 }, durationMs: 50 } as const;
