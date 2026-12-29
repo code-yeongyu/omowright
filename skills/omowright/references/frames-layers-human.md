@@ -100,8 +100,8 @@ The cookie rule from `stealth.md` (next to this file) still holds here: the hand
 await emulate(page, "iphone-14"); // 390x844 @3x, touch, iOS Safari UA
 await page.goto("https://example.com");
 await page.screenshot({ path: "/tmp/home-iphone.png" });
-await emulate(page, "desktop-1440"); // 1440x900, mouse
+await emulate(page, "desktop-1440"); // 1440x900, mouse, display pixel ratio
 await emulate(page, null); // clear the override, restore the original UA
 ```
 
-Presets in `DEVICE_PRESETS`: `iphone-14` (390x844), `pixel-7` (412x915), `ipad-air` (820x1180), `desktop-1440` (1440x900). Pass an object with the same fields (`width, height, deviceScaleFactor, mobile, hasTouch, userAgent, platform`) for a custom device. The original UA is captured on the first call per page, so `null` always returns to where you started. Re-snapshot after switching: layout changes move refs, and a mobile layout often swaps a nav bar for a menu button. Media features are separate: `page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })`.
+Presets in `DEVICE_PRESETS`: `iphone-14` (390x844), `pixel-7` (412x915), `ipad-air` (820x1180), `desktop-1440` (1440x900). Pass an object with the same fields (`width, height, deviceScaleFactor, mobile, hasTouch, userAgent, platform`) for a custom device; `deviceScaleFactor: 0` follows the display. A requested viewport size and `desktop-1440` keep the display's pixel ratio, while the phone and tablet presets keep their fixed scales (3, 2.625, 2). Pass a preset with `deviceScaleFactor: 1` to capture at 1×. The original UA is captured on the first call per page, so `null` always returns to where you started. Re-snapshot after switching: layout changes move refs, and a mobile layout often swaps a nav bar for a menu button. Media features are separate: `page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })`.

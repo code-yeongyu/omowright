@@ -50,7 +50,7 @@ export const DEVICE_PRESETS = Object.freeze({
   "desktop-1440": {
     width: 1440,
     height: 900,
-    deviceScaleFactor: 1,
+    deviceScaleFactor: 0,
     mobile: false,
     hasTouch: false,
     userAgent: undefined,

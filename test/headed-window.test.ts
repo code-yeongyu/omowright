@@ -8,9 +8,11 @@ import { after, test } from "node:test";
 import {
   BrowserConnection,
   createAgentTabs,
+  emulate,
   hostAppBrowser,
   launchAppBrowser,
   PipeCdpClient,
+  repinViewport,
   type AppBrowser,
 } from "../src/index.ts";
 import { waitUntil } from "./fixtures/oopif-harness.ts";
@@ -148,12 +150,144 @@ test("a headed page keeps all sixteen images inside a 400px cross-site frame at 
       await page.setViewportSize({ width: 804, height: 602 });
       await page.goto(url, { waitUntil: "load" });
       const png = await page.screenshot();
-      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [804, 602]);
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1608, 1204]);
     });
   } finally {
     server.closeAllConnections();
     server.close();
   }
+});
+
+// A requested size at 2x must keep the display scale: forcing DPR 1 renders the
+// page at 1x while the 400px cross-site frame keeps 2x, so the frame, its
+// right-edge element and a click at the reported coordinates must agree on it.
+const edgeChild = `<!doctype html><style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+#edge{position:absolute;right:0;top:0;width:32px;height:32px;background:#0a0}
+</style><div id="edge"></div>
+<script>
+const edge = document.getElementById("edge");
+const post = (kind, data) => parent.postMessage({ kind, ...data }, "*");
+const report = () => {
+  const rect = edge.getBoundingClientRect();
+  post("frame", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio, edge: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, right: rect.right } });
+};
+addEventListener("load", () => requestAnimationFrame(() => requestAnimationFrame(report)));
+addEventListener("mousedown", (event) => post("down", {
+  x: event.clientX, y: event.clientY,
+  id: document.elementFromPoint(event.clientX, event.clientY)?.id ?? null,
+  target: event.target?.id ?? null,
+}));
+</script>`;
+const edgeParent = (childUrl: string) => `<!doctype html><style>
+html,body{margin:0}iframe{display:block;width:400px;height:400px;border:0}
+</style><iframe src="${childUrl}"></iframe>
+<script>
+addEventListener("message", (event) => {
+  if (event.data.kind === "frame") document.body.dataset["frame"] = JSON.stringify(event.data);
+  if (event.data.kind === "down") document.body.dataset["down"] = JSON.stringify(event.data);
+});
+</script>`;
+
+test(
+  "a requested 1440x900 size keeps the display scale for a cross-site frame and its right-edge click",
+  { skip },
+  async () => {
+    const server = createServer((request, response) => {
+      response.setHeader("content-type", "text/html");
+      response.end(request.url === "/frame" ? edgeChild : edgeParent(`http://localhost:${port}/frame`));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const { port } = address;
+    try {
+      await headed(async ({ page }) => {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
+        await page.waitForFunction(() => document.body.dataset["frame"]);
+        const frame = JSON.parse(await page.evaluate<string>(() => document.body.dataset["frame"] ?? ""));
+        assert.equal(frame.width, 400, "the cross-site frame lays out at its 400px width");
+        assert.equal(frame.dpr, 2, "the frame keeps the display device pixel ratio");
+        const pageScale = await page.evaluate(() => devicePixelRatio);
+        assert.equal(pageScale, 2, "the requested size keeps the display device pixel ratio");
+        assert.equal(frame.edge.right, 400, "the right-edge element reaches the frame edge");
+        const offset = await page.evaluate<{ x: number; y: number }>(() => {
+          const iframe = document.querySelector("iframe");
+          if (!iframe) throw new Error("iframe missing");
+          const rect = iframe.getBoundingClientRect();
+          return { x: rect.x, y: rect.y };
+        });
+        const x = offset.x + frame.edge.x + frame.edge.width / 2;
+        const y = offset.y + frame.edge.y + frame.edge.height / 2;
+        // A fresh out-of-process frame can drop the first click before its hit-test
+        // surface exists; retry only until the frame observes a press, then check it.
+        let down = null;
+        for (let attempt = 0; attempt < 5 && !down; attempt++) {
+          await page.evaluate(() => {
+            delete document.body.dataset["down"];
+          });
+          await page.mouse.click(x, y);
+          const raw = await waitUntil(() => page.evaluate<string | undefined>(() => document.body.dataset["down"]), {
+            label: "the frame observes the click",
+            timeoutMs: 500,
+          }).catch(() => null);
+          if (raw) down = JSON.parse(raw);
+        }
+        assert.ok(down, "a click at the reported coordinates reaches the frame");
+        assert.equal(down.id, "edge", "the click hits the right-edge element");
+        assert.equal(down.target, "edge", "the right-edge element is the click target");
+        assert.ok(Math.abs(down.x - (frame.edge.x + frame.edge.width / 2)) <= 1, "the click lands at the reported x");
+        assert.ok(Math.abs(down.y - (frame.edge.y + frame.edge.height / 2)) <= 1, "the click lands at the reported y");
+        assert.deepEqual(await page.evaluate(() => ({ width: innerWidth, height: innerHeight })), {
+          width: 1440,
+          height: 900,
+        });
+      });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  },
+);
+
+test("a named scale stays exact and clearing emulation returns to the window's scale", { skip }, async () => {
+  await headed(async ({ page }) => {
+    await emulate(page, null);
+    const native = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio }));
+    assert.equal(native.dpr, 2, "the window runs at the display scale");
+    await repinViewport(page, { width: 1440, height: 900 }, { deviceScaleFactor: 1 });
+    assert.deepEqual(await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })), {
+      width: 1440,
+      height: 900,
+      dpr: 1,
+    });
+    await repinViewport(page, { width: 1440, height: 900 });
+    assert.deepEqual(await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })), {
+      width: 1440,
+      height: 900,
+      dpr: 2,
+    });
+    await emulate(page, "desktop-1440");
+    assert.deepEqual(await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })), {
+      width: 1440,
+      height: 900,
+      dpr: 2,
+    });
+    // Chrome answers the clear before the page has its window's size again: subscribe first, then wait for the event.
+    await page.evaluate(() => {
+      Reflect.set(globalThis, "resized", new Promise((done) => addEventListener("resize", done, { once: true })));
+    });
+    await emulate(page, null);
+    await page.evaluate(() => Reflect.get(globalThis, "resized"));
+    assert.deepEqual(
+      await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })),
+      native,
+    );
+  });
 });
 
 // The page transport emulates document focus. Only the native stacking order proves which window is on top.
