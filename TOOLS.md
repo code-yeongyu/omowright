@@ -118,6 +118,32 @@ on returned objects. Those are not independently registered kernel tools.
   raw DevTools pipe handed to the caller: `{ pipe: { readStream, writeStream }, exited, display, close() }`.
   For a host that relays clients over it and keeps sessions of its own; `close()` quits the browser over its
   pipe first, and a start that fails after spawn quits the browser before rejecting.
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` — **host setup**. Install
+  or reuse the package's pinned Chrome for Testing 159.0.8154.112 build under
+  `dir` and returns `{ path, version }`; pass `path` as `browserPath` to
+  `launchAppBrowser` or `hostAppBrowser`. It never changes the default browser:
+  `findBrowserBinary`, `detectBrowsers` and the default choice stay as they
+  are. An existing complete install returns without network access. Partial
+  downloads stay in `dir` with a saved ETag beside the partial archive and
+  continue with HTTP Range and If-Range; every 206 must match that ETag and
+  the Content-Range start and total, and a changed file, ignored range or
+  mismatched response restarts from zero. Retries are bounded with growing
+  pauses, stalls are retried, and a slow progressing download has no total
+  time limit. Byte size and SHA-256 are verified before unpacking; a wrong sum
+  deletes the archive and fails without looping. Unpacking preserves symlinks,
+  executable bits and the macOS app signature (`/usr/bin/ditto`; Windows
+  `SystemRoot\System32\tar.exe`; Linux built-in ZIP extraction), rejects
+  entries that escape the target folder, exposes the browser by atomic rename
+  and removes the archive after success. Concurrent callers serialize through
+  the package lock and share the result or take over if the first exited. The
+  directory and work folders are mode 0700; free space for the archive plus
+  unpacked browser (about 620 MB) is checked before starting. `onProgress`
+  receives `{ product: "chrome-for-testing", version, phase: "downloading" |
+  "checking" | "unpacking" | "done", received, total, resumed }`, throttled
+  to about four updates per second; `signal` aborts cleanly and keeps the
+  partial file. Only the fixed official address is used and redirects are
+  refused; proxy settings follow the runtime. A pinned browser gets no updates
+  by itself; a new version comes with a new version of this package.
 - `app.fetch(url)` — read a resource in the standard app browser's current
   document origin. The host supplies exact absolute `readableUrls` when it
   launches the app (none by default). Relative inputs resolve against the

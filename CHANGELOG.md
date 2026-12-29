@@ -2,14 +2,18 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-- `launchAppBrowser()` on macOS launches its own persistent application profile instead of being refused as a managed browser, and keeps that profile across `close()` and the next start. `launchAppBrowser()` and `hostAppBrowser()` add one `--use-mock-keychain` switch for application-owned profiles, headed or headless; other macOS launches still require a disposable profile and refuse caller-owned profiles or keychain switches.
-- `close()` on a pipe connection and `hostAppBrowser()` gives the browser its quit grace after `Browser.close` before `SIGTERM`, then a bounded signal grace before `SIGKILL`. A last-moment cookie write is kept, and a browser that ignores the quit request still ends within the grace times.
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs the package's pinned Chrome for Testing 159.0.8154.112 build into `dir` and returns `{ path, version }` for `browserPath`. Partial downloads resume with Range and ETag and Content-Range checks, size and SHA-256 are verified before unpacking, symlinks, executable bits and the macOS app signature are preserved, the finished browser appears by atomic rename, concurrent callers share the package lock, and `onProgress` reports downloading, checking, unpacking and done states at most about four times per second. A pinned browser gets no updates by itself; a new version comes with a new version of this package.
 
 ### Changed
 
 - On macOS, an application profile folder is checked and marked as excluded from backups at every start. If marking fails, the browser still starts and one warning per folder says it may be included in backups. Crash state for application-owned profiles is kept in a `crashpad` folder beside the profile.
+
+### Fixed
+
+- `launchAppBrowser()` on macOS launches its own persistent application profile instead of being refused as a managed browser, and keeps that profile across `close()` and the next start. `launchAppBrowser()` and `hostAppBrowser()` add one `--use-mock-keychain` switch for application-owned profiles, headed or headless; other macOS launches still require a disposable profile and refuse caller-owned profiles or keychain switches.
+- `close()` on a pipe connection and `hostAppBrowser()` gives the browser its quit grace after `Browser.close` before `SIGTERM`, then a bounded signal grace before `SIGKILL`. A last-moment cookie write is kept, and a browser that ignores the quit request still ends within the grace times.
 
 ## 0.6.0
 
