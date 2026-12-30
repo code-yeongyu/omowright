@@ -535,22 +535,33 @@ text outputs seal stays blank in pixels too: a marked `<iframe>`, `<frame>`, `<o
 The style is injected into the document, every open shadow root and every frame's document,
 of any origin; a document without a marked element is not touched. Overlapping captures
 share one page-wide hold, and the injection and removal count against the `timeout` of
-`page.screenshot`. A page that cannot be blanked is not captured. Three limits
-remain: an attached session runs scripts in the top document only, so for
-`session.screenshot()` mark a cross-origin iframe itself; a marked host styled `display: contents`
-with a closed shadow root has no box to blank and a closed root cannot be styled, so its
-shadow content shows (mark an element inside it, or a wrapper that has a box); and a page
-can outrank the blanking with its own `!important` inline styles on a marked element —
-the marker is the page's own declaration, so a page fighting it is out of contract.
-`page.evaluate` with your own JS reads the DOM directly and is not redacted, and neither is
-a tool you call by name (`session.tool(...)`, `page.cdp.send(...)`).
+`page.screenshot`.
 
-`page.video()` recordings hold the blanking for the whole recording, in place and painted
-before the first frame is streamed, and markers added to the page while it records are
-blanked at once. One window remains: a shadow root or frame created during the
-recording, or the new document after a navigation, is blanked only from the frame after it
-first appears, so that one frame can show it. Stop the recording before navigating to or
-rendering such a secret.
+A field that asks for a password, a one-time code or a card is blanked without a marker, and
+also with `data-sensitive="false"`: `input[type=password]`, and any element whose
+`autocomplete` names `current-password`, `new-password`, `one-time-code`, `cc-number`,
+`cc-csc`, `cc-exp`, `cc-exp-month` or `cc-exp-year`. A field that says none of this at the
+time of the picture (a password field switched to `type="text"` included) is marked by the
+page or by `fillSecret`.
+
+A capture checks itself: every marked element has to render blank before the picture and
+still be blank after it, in the same documents. A page that changed in between is captured
+again, up to three times, and then the call rejects, as it does when a document gives no
+answer or cannot be blanked (a page that outranks the blanking with its own `!important`
+inline style included).
+
+Limits: an attached session runs scripts in the top document only, so for
+`session.screenshot()` mark a cross-origin iframe itself; no script reaches into a closed
+shadow root, so mark its host rather than an element inside it; and a marked host styled
+`display: contents` with a closed shadow root has no box to blank (mark a wrapper that has
+one). `page.evaluate` with your own JS reads the DOM directly and is not redacted, and
+neither is a tool you call by name (`session.tool(...)`, its `video` and `record_*` tools
+included, and `page.cdp.send(...)`).
+
+`page.video()` recordings hold the blanking for the whole recording. A frame is written only
+when every document rendered blank at the time the frame was composed; any other frame is
+replaced by a screenshot. While the page cannot be captured, the recording keeps its last
+frame.
 
 ## Fill by secret reference (fillSecret)
 
@@ -591,7 +602,11 @@ On an attached session the blanking style is injected with `evaluate`, a gated a
 `{ fullPage: true }` is still checked first. A session that is to run under the `target`
 policy makes its first `cooperate("sync", { controlPolicy: "target" })` before its first
 screenshot. When a person is using the tab, the screenshot waits a few seconds and then
-rejects with `cooperation_sync_required`.
+rejects with `cooperation_sync_required`. The picture is of the tab that was blanked, also
+when another one comes to the front. The person sees the black boxes while the picture is
+taken, for a full page as long as the capture runs. A picture whose page could not be
+restored is not returned; the blanking ends by itself after 30 seconds (a full-page capture
+adds its own `timeoutMs`, 120 seconds by default).
 
 ## Rules
 

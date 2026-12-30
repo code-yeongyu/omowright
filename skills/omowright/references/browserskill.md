@@ -21,7 +21,7 @@ await session.stop(); // always: returns borrowed tabs, closes the Agent Window
 
 ### Shared control (BrowserSkill 0.4+)
 
-The person at the keyboard can work in the task tab while the agent does, so the extension refuses a page action unless it carries what the latest `session.cooperate("sync")` returned. Gated: navigation, every input method, `drag`, `evaluate` (and so `bskSnapshot`), `tabClose`, `resize`, `emulate` and `observe` with `probeHover`. Reads (`observe`, `snapshot`, `getHtml`, `read`, `extract`, `console`, `network`, `waitForNavigation`, `waitForElement`) need no context. `screenshot()` needs none either, but it syncs by itself to blank `data-sensitive` elements: sync again before the next action, and make a session's first `target` sync before its first screenshot.
+The person at the keyboard can work in the task tab while the agent does, so the extension refuses a page action unless it carries what the latest `session.cooperate("sync")` returned. Gated: navigation, every input method, `drag`, `evaluate` (and so `bskSnapshot`), `tabClose`, `resize`, `emulate` and `observe` with `probeHover`. Reads (`observe`, `snapshot`, `getHtml`, `read`, `extract`, `console`, `network`, `waitForNavigation`, `waitForElement`) need no context. `screenshot()` needs none either, but it syncs by itself to blank `data-sensitive` elements and password, one-time-code and card fields: sync again before the next action, and make a session's first `target` sync before its first screenshot.
 
 Every gated action takes `{ context, observation, expect, dependsOn }` besides its own options; any other key throws. A session runs under one control policy, chosen by its first sync and fixed after that:
 

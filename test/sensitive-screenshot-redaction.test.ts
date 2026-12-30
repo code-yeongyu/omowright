@@ -12,7 +12,11 @@ import { BskSession } from "../src/bsk/session.ts";
 import { createBrowserWorkspace } from "../src/browser-workspace.ts";
 import { stubClient } from "./fixtures/bsk-stub-client.ts";
 import { type DecodedPng, decodePng, isColor, pixel } from "./fixtures/png.ts";
-import { sensitiveBlankInjectExpression, sensitiveBlankRemoveExpression } from "../src/sensitive-blank.ts";
+import {
+  holdSensitiveBlanking,
+  sensitiveBlankInjectExpression,
+  sensitiveBlankRemoveExpression,
+} from "../src/sensitive-blank.ts";
 import {
   openSensitiveTab,
   type PipePage,
@@ -426,9 +430,12 @@ test("a marked cross-origin iframe blanks its content (security contract #380)",
 // an http page because chrome-headless-shell paints nothing for a cross-origin <object>/<embed>
 // under about:blank, and every region must first show its content under an inert attribute, so
 // a shape that never painted cannot pass as blank.
-async function listen(body: string): Promise<{ url: string; close: () => Promise<unknown> }> {
+async function listen(
+  body: string,
+  headers: Record<string, string> = {},
+): Promise<{ url: string; close: () => Promise<unknown> }> {
   const server = createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "text/html" });
+    response.writeHead(200, { "content-type": "text/html", ...headers });
     response.end(body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -596,8 +603,8 @@ test(
     const page = await openTab();
     try {
       await setBlocks(page);
-      assert.equal(await page.evaluate(sensitiveBlankInjectExpression("a")), true);
-      assert.equal(await page.evaluate(sensitiveBlankInjectExpression("b")), true);
+      assert.equal((await page.evaluate<{ held: boolean }>(sensitiveBlankInjectExpression("a"))).held, true);
+      assert.equal((await page.evaluate<{ held: boolean }>(sensitiveBlankInjectExpression("b"))).held, true);
       await page.evaluate(() => {
         const host = document.createElement("div");
         host.id = "late-host";
@@ -605,9 +612,9 @@ test(
         const shadow = host.attachShadow({ mode: "open" });
         shadow.innerHTML = '<div data-sensitive style="width:50px;height:50px;background:#ff0000">late</div>';
       });
-      assert.equal(await page.evaluate(sensitiveBlankInjectExpression("c")), true);
+      assert.equal((await page.evaluate<{ held: boolean }>(sensitiveBlankInjectExpression("c"))).held, true);
       assert.equal(
-        await page.evaluate(sensitiveBlankRemoveExpression("a")),
+        (await page.evaluate<{ removed: number }>(sensitiveBlankRemoveExpression("a"))).removed,
         0,
         "a release while other captures hold the blank removed styles",
       );
@@ -618,8 +625,8 @@ test(
         true,
         "the late shadow root lost its blanking while a capture still held it",
       );
-      assert.equal(await page.evaluate(sensitiveBlankRemoveExpression("b")), 0);
-      const removed = await page.evaluate(sensitiveBlankRemoveExpression("c"));
+      assert.equal((await page.evaluate<{ removed: number }>(sensitiveBlankRemoveExpression("b"))).removed, 0);
+      const removed = (await page.evaluate<{ removed: number }>(sensitiveBlankRemoveExpression("c"))).removed;
       assert.ok(typeof removed === "number" && removed >= 1, "the final release did not remove the injected styles");
       assert.equal(await page.evaluate(`document.querySelector("#${BLANK_STYLE_ID}")`), null);
       assert.equal(
@@ -637,15 +644,19 @@ test(
       await page.evaluate(() => {
         document.body.innerHTML = "";
       });
-      assert.equal(await page.evaluate(sensitiveBlankInjectExpression("recording", "recording")), true);
-      assert.equal(await page.evaluate(sensitiveBlankInjectExpression("capture")), false);
-      assert.equal(await page.evaluate(sensitiveBlankRemoveExpression("capture")), 0);
+      assert.equal(
+        (await page.evaluate<{ held: boolean }>(sensitiveBlankInjectExpression("recording", { mode: "recording" })))
+          .held,
+        true,
+      );
+      assert.equal((await page.evaluate<{ held: boolean }>(sensitiveBlankInjectExpression("capture"))).held, false);
+      assert.equal((await page.evaluate<{ removed: number }>(sensitiveBlankRemoveExpression("capture"))).removed, 0);
       assert.notEqual(
         await page.evaluate(`document.querySelector("#${BLANK_STYLE_ID}")`),
         null,
         "a capture that took no hold released the recording's blanking",
       );
-      assert.equal(await page.evaluate(sensitiveBlankRemoveExpression("recording")), 1);
+      assert.equal((await page.evaluate<{ removed: number }>(sensitiveBlankRemoveExpression("recording"))).removed, 1);
     } finally {
       await page.close();
     }
@@ -686,9 +697,28 @@ interface AttachedOptions {
   /** Numbers of the syncs the extension refuses because a person is using the tab. */
   readonly refusedSyncs?: (sync: number) => boolean;
   readonly captureFails?: boolean;
+  /** Replaces the daemon's reply to a script, which has run in the page by then. */
+  readonly reply?: (reply: { ok: boolean; tab_id: number; value?: unknown }, script: number) => unknown;
+  /** The page of tab 8, and the tab in front for a call that names none, by the number of scripts run so far. */
+  readonly other?: PipePage;
+  readonly front?: (scripts: number) => 7 | 8;
 }
 
-function attachedSession(page: PipePage, { refusedSyncs = () => false, captureFails = false }: AttachedOptions = {}) {
+function attachedSession(
+  page: PipePage,
+  {
+    refusedSyncs = () => false,
+    captureFails = false,
+    reply = (sent) => sent,
+    other,
+    front = () => 7,
+  }: AttachedOptions = {},
+) {
+  let scripts = 0;
+  const tab = (named: number | undefined) => {
+    const id = named ?? front(scripts);
+    return { id, target: id === 8 && other ? other : page };
+  };
   let syncs = 0;
   let live: string | undefined;
   let exported = Buffer.alloc(0);
@@ -698,9 +728,9 @@ function attachedSession(page: PipePage, { refusedSyncs = () => false, captureFa
     if (context === undefined || context !== live) throw refuse("This action requires the latest context");
     live = undefined;
   };
-  const pixels = async (params: object) => {
+  const pixels = async (target: PipePage, params: object) => {
     if (captureFails) throw new BskRpcError("cdp_failed", "capture failed");
-    const { data } = await page._sendToTarget("Page.captureScreenshot", { format: "png", ...params });
+    const { data } = await target._sendToTarget("Page.captureScreenshot", { format: "png", ...params });
     return data;
   };
   const client = stubClient({
@@ -711,17 +741,22 @@ function attachedSession(page: PipePage, { refusedSyncs = () => false, captureFa
       live = "ctx-" + syncs;
       return { context_id: live };
     },
-    "tool.evaluate": async ({ expression, context_id }: { expression: string; context_id?: string }) => {
-      gate(context_id);
-      return { ok: true, value: await page.evaluate(expression) };
+    "tool.evaluate": async (params: { expression: string; context_id?: string; tab_id?: number }) => {
+      gate(params.context_id);
+      const { id, target } = tab(params.tab_id);
+      scripts += 1;
+      return reply({ ok: true, tab_id: id, value: await target.evaluate(params.expression) }, scripts);
     },
-    "tool.screenshot": async () => ({ image_base64: await pixels({}), format: "png", tab_id: 7 }),
+    "tool.screenshot": async (params: { tab_id?: number }) => {
+      const { id, target } = tab(params.tab_id);
+      return { image_base64: await pixels(target, {}), format: "png", tab_id: id };
+    },
     "tool.screenshot_full_page": async ({ context_id }: { context_id?: string }) => {
       gate(context_id);
       const height = await page.evaluate<number>("document.documentElement.scrollHeight");
       const width = await page.evaluate<number>("innerWidth");
       const clip = { x: 0, y: 0, width, height, scale: 1 };
-      exported = Buffer.from(await pixels({ captureBeyondViewport: true, clip }), "base64");
+      exported = Buffer.from(await pixels(page, { captureBeyondViewport: true, clip }), "base64");
       return { capture_id: "cap", byte_size: exported.length, format: "png", tab_id: 7 };
     },
     "tool.screenshot_read": () => ({
@@ -907,6 +942,337 @@ test(
       assert.equal(await frame.evaluate(FRAME_HTML), before, "the frame was not restored");
     }),
 );
+
+const FIELD =
+  "display:block;box-sizing:border-box;width:300px;height:40px;border:0;margin:0;background:#ff0000;color:#0000ff;font:30px sans-serif";
+const MARKED_PAGE = '<body style="margin:0"><div data-sensitive style="' + FIELD + '">alpha bravo</div></body>';
+const FIRST_FIELD = { x: 0, y: 0, width: 300, height: 40 };
+
+test("marked elements are blank on a page with a strict style policy (security contract #380)", { skip }, async () => {
+  const server = await listen('<body><div data-sensitive id="secret">alpha bravo</div></body>', {
+    "content-security-policy": "style-src 'self'",
+  });
+  const page = await openTab();
+  try {
+    await page.goto(server.url);
+    await page.evaluate(
+      "document.body.style.margin = '0'; document.getElementById('secret').style.cssText = '" + FIELD + "'",
+    );
+    const before = await domSnapshot(page);
+    const dpr = await dprOf(page);
+    assertRegionBlank(decodePng(await page.screenshot()), FIRST_FIELD, dpr, "the marked element");
+    const { buffer } = await attachedSession(page).session.screenshot();
+    assertRegionBlank(decodePng(buffer), FIRST_FIELD, dpr, "the marked element in a session");
+    assert.doesNotMatch(pdfOperators(await page.pdf()), /\bTj\b/, "the PDF draws the text of a marked element");
+    assert.equal(await domSnapshot(page), before);
+    assert.equal(await page.evaluate("document.adoptedStyleSheets.length"), 0);
+  } finally {
+    await page.close();
+    await server.close();
+  }
+});
+
+test("fields for passwords, one-time codes and cards are blank without a marker", { skip }, async () => {
+  const page = await openTab();
+  try {
+    const fields = [
+      '<input type="password" value="alpha">',
+      '<input type="password" data-sensitive="false" value="alpha">',
+      ...["one-time-code", "current-password", "new-password", "cc-number", "cc-csc", "cc-exp", "cc-exp-month"].map(
+        (token) => '<input autocomplete="' + token + '" value="alpha">',
+      ),
+      '<input autocomplete="section-pay billing CC-Number" value="alpha">',
+      '<select autocomplete="cc-exp-year"><option>2030</option></select>',
+      '<input autocomplete="cc-csc" style="transition:all 5s" value="alpha">',
+    ];
+    await page.setContent('<body style="margin:0">' + fields.join("") + '<input value="alpha"></body>');
+    await page.evaluate(
+      "document.querySelectorAll('input,select').forEach((e) => { e.style.cssText += ';" + FIELD + "'; })",
+    );
+    const before = await domSnapshot(page);
+    const dpr = await dprOf(page);
+    const image = decodePng(await page.screenshot());
+    for (const [index, field] of fields.entries())
+      assertRegionBlank(image, { ...FIRST_FIELD, y: index * 40 }, dpr, field);
+    assertRegionUnchanged(image, { ...FIRST_FIELD, y: fields.length * 40 }, dpr, [255, 0, 0], "a plain field");
+    assert.equal(await domSnapshot(page), before);
+  } finally {
+    await page.close();
+  }
+});
+
+test("a page that changes while it is captured is captured again (security contract #380)", { skip }, async () => {
+  const next = await listen(MARKED_PAGE);
+  const page = await openTab();
+  const send = page.cdp.send;
+  // The change lands after the page was blanked and before the browser takes the picture.
+  const beforeCapture = (change: (capture: number) => Promise<unknown>) => {
+    let captures = 0;
+    page.cdp.send = async (method: string, ...rest: unknown[]) => {
+      if (method === "Page.captureScreenshot") await change((captures += 1));
+      return await Reflect.apply(send, page.cdp, [method, ...rest]);
+    };
+  };
+  try {
+    const dpr = await dprOf(page);
+    beforeCapture(async (capture) => (capture === 1 ? await page.goto(next.url) : undefined));
+    assertRegionBlank(decodePng(await page.screenshot()), FIRST_FIELD, dpr, "the marked element of the new document");
+
+    await page.setContent('<body style="margin:0"></body>');
+    const addFrame =
+      "new Promise((resolve) => { const frame = document.createElement('iframe'); frame.style.cssText = 'border:0;display:block';" +
+      "frame.onload = () => resolve(1); frame.src = " +
+      JSON.stringify(next.url) +
+      "; document.body.append(frame); })";
+    beforeCapture(async (capture) => (capture === 1 ? await page.evaluate(addFrame) : undefined));
+    assertRegionBlank(decodePng(await page.screenshot()), FIRST_FIELD, dpr, "the marked element of the added frame");
+
+    const addField =
+      "{ const host = document.createElement('div'); document.body.append(host);" +
+      "host.attachShadow({ mode: 'open' }).innerHTML = '<p data-sensitive>alpha</p>'; }";
+    beforeCapture(async () => await page.evaluate(addField));
+    await assert.rejects(page.screenshot(), /changed while it was captured/);
+    assert.equal(await page.evaluate("document.querySelector('#" + BLANK_STYLE_ID + "')"), null);
+  } finally {
+    page.cdp.send = send;
+    await page.close();
+    await next.close();
+  }
+});
+
+test("no picture is taken when one frame cannot be blanked (security contract #380)", { skip }, () =>
+  withMarkedFrame(async (page, frame) => {
+    const send = page.cdp.send;
+    let captures = 0;
+    page.cdp.send = async (method: string, params?: object, ...rest: unknown[]) => {
+      if (method === "Page.captureScreenshot" || method === "Page.printToPDF") captures += 1;
+      if (method === "Page.createIsolatedWorld" && Reflect.get(params ?? {}, "frameId") === frame.frameId)
+        throw new Error("the frame does not answer");
+      return await Reflect.apply(send, page.cdp, [method, params, ...rest]);
+    };
+    try {
+      await assert.rejects(page.screenshot(), /does not answer/);
+      await assert.rejects(page.pdf(), /does not answer/);
+      assert.equal(captures, 0);
+    } finally {
+      page.cdp.send = send;
+    }
+  }),
+);
+
+test("a session's capture needs a definite answer from every script", { skip }, async () => {
+  const page = await openTab();
+  try {
+    await setBlocks(page);
+    // Script 1 blanks the page, script 2 waits for its paint.
+    const answers: Array<[string, NonNullable<AttachedOptions["reply"]>]> = [
+      ["no value", ({ ok, tab_id, value }, script) => (script === 1 ? { ok, tab_id } : { ok, tab_id, value })],
+      ["a failed script", (sent, script) => (script === 1 ? { ...sent, ok: false, error: { text: "failed" } } : sent)],
+      ["no paint", (sent, script) => (script === 2 ? { ...sent, value: { painted: false, at: 1 } } : sent)],
+    ];
+    for (const [name, reply] of answers) {
+      const { session, client } = attachedSession(page, { reply });
+      await assert.rejects(session.screenshot(), Error, name);
+      assert.ok(!client.calls.some(({ method }) => method === "tool.screenshot"), name + ": a picture was taken");
+      await page.waitForFunction("!document.querySelector('#" + BLANK_STYLE_ID + "')");
+    }
+  } finally {
+    await page.close();
+  }
+});
+
+test("a session captures the tab it blanked when another tab comes to the front", { skip }, async () => {
+  const page = await openTab();
+  const other = await openTab();
+  try {
+    await setBlocks(page);
+    await setTallPage(other);
+    const { session, client } = attachedSession(page, { other, front: (scripts) => (scripts < 2 ? 7 : 8) });
+    const shot = await session.screenshot();
+    assert.equal(shot.tabId, 7);
+    const secret = await rectOf(page, 'document.getElementById("secret")');
+    assertRegionBlank(decodePng(shot.buffer), secret, await dprOf(page), "the marked block");
+
+    const call = client.call.bind(client);
+    client.call = async (method, params, options) => {
+      const reply = await call(method, params, options);
+      return method === "tool.screenshot" ? { ...Object(reply), tab_id: 9 } : reply;
+    };
+    await assert.rejects(session.screenshot(), /another tab/);
+  } finally {
+    await page.close();
+    await other.close();
+  }
+});
+
+test("a session withholds the picture of a page it could not restore", { skip }, async () => {
+  const page = await openTab();
+  try {
+    await setBlocks(page);
+    const { session, client } = attachedSession(page);
+    const call = client.call.bind(client);
+    let refused = 0;
+    client.call = async (method, params, options) => {
+      if (
+        method === "tool.evaluate" &&
+        client.calls.some((made) => made.method === "tool.screenshot") &&
+        refused === 0
+      ) {
+        refused += 1;
+        throw new BskRpcError("timeout", "the page did not answer");
+      }
+      return await call(method, params, options);
+    };
+    await assert.rejects(session.screenshot(), /could not be restored/);
+    // The removal is sent once more on its own.
+    await page.waitForFunction("!document.querySelector('#" + BLANK_STYLE_ID + "')");
+    // And a hold taken with a lease ends by itself.
+    await page.evaluate(sensitiveBlankInjectExpression("lease", { leaseMs: 50 }));
+    await page.waitForFunction("!document.querySelector('#" + BLANK_STYLE_ID + "')");
+  } finally {
+    await page.close();
+  }
+});
+
+test("a recording keeps only the frames it can show to be blank", async () => {
+  const clean = { held: true, changed: false, document: 1 };
+  const answers: unknown[] = [];
+  const hold = await holdSensitiveBlanking(async () => [
+    {
+      key: "page",
+      scope: "page",
+      evaluate: async (expression) =>
+        expression.includes("requestAnimationFrame")
+          ? { painted: true, at: 100_000 }
+          : answers.length > 0
+            ? answers.shift()
+            : clean,
+    },
+  ]);
+  const kept: string[] = [];
+  const retaken: string[] = [];
+  const frame = async (name: string, timestamp: number | undefined, answer: unknown = clean) => {
+    answers.push(answer);
+    await hold.admit({
+      timestamp,
+      write: () => kept.push(name),
+      retake: async () => {
+        retaken.push(name);
+      },
+    });
+  };
+  await frame("before the first paint", 99);
+  await frame("first", 101);
+  await frame("failed script", 101, "error: failed");
+  await frame("no answer", 101, null);
+  await frame("after a failure", 101);
+  await frame("second", 101);
+  await frame("new element", 101, { ...clean, changed: true });
+  await frame("third", 101);
+  await frame("new document", 101, { ...clean, document: 2 });
+  await frame("fourth", 101, { ...clean, document: 2 });
+  await frame("no time", undefined, { ...clean, document: 2 });
+  assert.deepEqual(kept, ["first", "second", "third", "fourth"]);
+  const unproven = [
+    "before the first paint",
+    "failed script",
+    "no answer",
+    "after a failure",
+    "new element",
+    "new document",
+  ];
+  assert.deepEqual(retaken, [...unproven, "no time"]);
+  await hold.release();
+});
+
+test("a recording shows a page it navigates to, with the marked element blank", { skip: skipVideo }, async () => {
+  assert.ok(FFMPEG, "no ffmpeg on PATH with the libvpx encoder and null muxer");
+  const next = await listen(
+    MARKED_PAGE.replace("</body>", '<div style="width:300px;height:200px;background:#0000ff"></div></body>'),
+  );
+  const page = await openTab();
+  const originalPath = process.env["PATH"];
+  const painted = "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))";
+  try {
+    process.env["PATH"] = path.dirname(FFMPEG) + path.delimiter + (originalPath ?? "");
+    const video = page.video();
+    await video.start({ path: "navigation/raw.webm", size: { width: 640, height: 480 } });
+    // The page never changes again after it loaded, so no later frame would show it.
+    await page.goto(next.url);
+    await page.evaluate(painted);
+    await video.stop();
+    const args = ["-v", "error", "-i", await video.path(), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"];
+    const raw = execFileSync(FFMPEG, args, { maxBuffer: 1 << 30 });
+    assert.ok(raw.length > 0, "the recording has no frame");
+    let red = 0;
+    let blue = 0;
+    for (let i = 0; i + 2 < raw.length; i += 3) {
+      const [r, g, b] = [raw.readUInt8(i), raw.readUInt8(i + 1), raw.readUInt8(i + 2)];
+      if (r > 150 && g < 90 && b < 90) red += 1;
+      if (b > 150 && r < 90 && g < 90) blue += 1;
+    }
+    assert.equal(red, 0, "pixels of the marked element were recorded");
+    assert.ok(blue > 0, "the page was not recorded");
+  } finally {
+    if (originalPath === undefined) delete process.env["PATH"];
+    else process.env["PATH"] = originalPath;
+    await page.close();
+    await next.close();
+  }
+});
+
+test("marked fields in out-of-process and nested frames are blank", { skip }, async () => {
+  const frameTag = (url: string, height: number) =>
+    '<iframe src="' + url + '" style="display:block;border:0;width:320px;height:' + height + 'px"></iframe></body>';
+  const inner = await listen(MARKED_PAGE);
+  const child = await listen(MARKED_PAGE.replace("</body>", frameTag(inner.url, 100)));
+  const parent = await listen('<body style="margin:0">' + frameTag(child.url, 200));
+  const page = await openTab();
+  const send = page.cdp.send;
+  try {
+    const dpr = await dprOf(page);
+    // The picture is asked for while the out-of-process frame has not reported the frame below it yet.
+    const own = await page.resolveSessionId();
+    const known = Promise.withResolvers<void>();
+    page.cdp.send = async (method: string, params?: object, sessionId?: string, ...rest: unknown[]) => {
+      if (method === "Page.getFrameTree" && sessionId !== own) await known.promise;
+      return await Reflect.apply(send, page.cdp, [method, params, sessionId, ...rest]);
+    };
+    await page.goto(parent.url.replace("127.0.0.1", "localhost"), { waitUntil: "load" });
+    const shot = page.screenshot();
+    const trips = async () => {
+      for (let trip = 0; trip < 500; trip += 1) await page.evaluate("1");
+    };
+    await Promise.race([shot, trips()]);
+    known.resolve();
+    const image = decodePng(await shot);
+    page.cdp.send = send;
+    const outer = page.frames().find((frame) => frame.url() === child.url);
+    assert.ok(outer, "the child frame is not listed");
+    const session = page.frameManager.getFrame(outer.frameId)?.sessionId;
+    assert.notEqual(session, own, "the child frame is not out of process");
+    assertRegionBlank(image, FIRST_FIELD, dpr, "the marked field in the out-of-process frame");
+    assertRegionBlank(image, { ...FIRST_FIELD, y: 40 }, dpr, "the marked field in the nested frame");
+    const nested = page.frames().find((frame) => frame.url() === inner.url);
+    assert.ok(nested, "the nested frame is not listed");
+    assert.equal(await nested.evaluate("document.querySelectorAll('[id^=" + BLANK_STYLE_ID + "]').length"), 0);
+
+    // The frame moves into the page's own process, and is still found there.
+    const sameSite = child.url.replace("127.0.0.1", "localhost");
+    await page.evaluate(
+      "new Promise((resolve) => { const frame = document.querySelector('iframe'); frame.onload = () => resolve(1); frame.src = " +
+        JSON.stringify(sameSite) +
+        "; })",
+    );
+    assertRegionBlank(decodePng(await page.screenshot()), FIRST_FIELD, dpr, "the marked field in the moved frame");
+  } finally {
+    page.cdp.send = send;
+    await page.close();
+    await parent.close();
+    await child.close();
+    await inner.close();
+  }
+});
 
 test("a workspace delivers the browser's PNG bytes intact to the calling kernel", { skip }, async () => {
   const page = await openTab();
