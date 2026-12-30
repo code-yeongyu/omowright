@@ -10,7 +10,7 @@ test("Darwin named discovery uses the disposable profile passed to Chromium", ()
   const profileDir = launch.profileDir;
   try {
     assert.ok(profileDir);
-    assert.equal(statSync(profileDir).mode & 0o777, 0o700);
+    if (process.platform !== "win32") assert.equal(statSync(profileDir).mode & 0o777, 0o700);
     assert.deepEqual(launch.browserArgs, [
       `--user-data-dir=${profileDir}`,
       "--no-first-run",

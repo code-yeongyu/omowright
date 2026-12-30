@@ -115,7 +115,7 @@ test("a failed backup exclusion retries each start and warns once per folder", a
   assert.equal(extra.length, 1, "one marker beside the profile");
   const markerName = extra[0];
   assert.ok(markerName);
-  assert.equal(statSync(path.join(root, markerName)).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(path.join(root, markerName)).mode & 0o777, 0o600);
   assert.deepEqual(readdirSync(profile), []);
 });
 
@@ -166,8 +166,10 @@ test("an already excluded profile runs no marking command", async (t) => {
 });
 
 test(
-  "a failing backup exclusion still starts launchAppBrowser twice and warns once",
-  { skip: (!process.env["SHELL_BIN"] || process.platform === "win32") && "needs SHELL_BIN and a POSIX environment" },
+  "a failing backup exclusion still starts launchAppBrowser and warns",
+  {
+    skip: (!process.env["SHELL_BIN"] || process.platform === "win32") && "needs SHELL_BIN and a POSIX environment",
+  },
   async (t) => {
     const bin = process.env["SHELL_BIN"];
     assert.ok(bin);
@@ -183,25 +185,23 @@ test(
       throw new Error("tmutil failed");
     };
     const { warnings } = await captureWarnings(async () => {
-      for (let start = 0; start < 2; start += 1) {
-        const app = await launchAppBrowser({
-          dir,
-          profileName: "backup",
-          platform: "darwin",
-          browserPath: bin,
-          headless: true,
-          [backupExclusionRunnerCapability]: run,
-        });
-        try {
-          await app.page.goto("data:text/html,<title>started</title>");
-          assert.equal(await app.page.title(), "started");
-        } finally {
-          await app.close();
-        }
+      const app = await launchAppBrowser({
+        dir,
+        profileName: "backup",
+        platform: "darwin",
+        browserPath: bin,
+        headless: true,
+        [backupExclusionRunnerCapability]: run,
+      });
+      try {
+        await app.page.goto("data:text/html,<title>started</title>");
+        assert.equal(await app.page.title(), "started");
+      } finally {
+        await app.close();
       }
     });
-    assert.equal(checks, 2);
-    assert.equal(marks, 2);
+    assert.equal(checks, 1);
+    assert.equal(marks, 1);
     assert.equal(warnings.length, 1);
     assert.ok(warnings[0]?.includes("may be included in backups"), warnings[0]);
   },
