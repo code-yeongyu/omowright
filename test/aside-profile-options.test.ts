@@ -84,3 +84,21 @@ test("connectAside says in one line which profile it connected to", async (t) =>
     ],
   );
 });
+
+test("connectAside refuses a profile id that is empty or could be read as a flag, before it starts the CLI", async () => {
+  for (const profile of ["", "-x", "--host=other", "a\nb", "\u0000"]) {
+    let started = false;
+    await assert.rejects(
+      connectAside({
+        asideCommand,
+        profile,
+        spawn: (command, args, options) => {
+          started = true;
+          return spawnChild(command, args, options);
+        },
+      }),
+      /profile must be an Aside profile id/,
+    );
+    assert.equal(started, false, JSON.stringify(profile));
+  }
+});
