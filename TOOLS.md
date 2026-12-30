@@ -521,10 +521,10 @@ structural pseudo-classes (`:nth-child()`, `:first-of-type`, `:enabled`, ...)
 still run. `requestHuman`'s `until.selector`, like its predicate, runs page
 JS directly and is not covered.
 
-Captures blank the pixels too. Every capture omowright makes — viewport, clipped,
-element and full-page `page.screenshot`, locator screenshots, the captcha `readText`
-helper, CUA and trace step shots, `page.pdf()`, and an attached session's
-`session.screenshot()` — flows through one choke point that first injects a
+Captures blank the pixels too. These calls — `page.screenshot()` (viewport, clipped and
+full-page), `locator.screenshot()`, `page.pdf()`, `page.video()` and an attached session's
+`session.screenshot()`, and what is built on them: `page.annotatedScreenshot()`, CUA and
+trace step shots and the captcha pictures — go through one choke point that first injects a
 temporary style rendering each marked element as an opaque black block of its own box,
 captures, then removes the style, so the page is exactly restored even when the capture
 fails. Everything a marked element paints turns black: its text, input values, children,

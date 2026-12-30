@@ -4,8 +4,8 @@
 
 ### Changed
 
-- Every picture and recording renders `data-sensitive` elements, password fields, and fields whose `autocomplete` names a password, a one-time code or a card as a black box.
-- A capture rejects when it cannot show that these elements were blank, and a recording leaves out such frames.
+- `page.screenshot()`, `locator.screenshot()`, `session.screenshot()`, `page.pdf()` and `page.video()` render `data-sensitive` elements, password fields, and fields whose `autocomplete` names a password, a one-time code or a card as a black box. On a session, mark a cross-origin iframe itself.
+- These calls reject when they cannot show that these elements were blank. A recording replaces such a frame with a checked screenshot.
 - The frames below an out-of-process iframe, and an iframe that moved between processes, stay reachable.
 - `session.screenshot()` syncs by itself, so call `cooperate("sync")` again before the next action. It rejects while a person is using the tab.
 
