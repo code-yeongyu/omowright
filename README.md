@@ -106,8 +106,9 @@ string `"false"`): snapshots, locator reads and BSK output replace it with a
 `[redacted: sensitive]` placeholder that keeps the element's role and ref, while
 everything outside the subtree stays fully visible and clickable. Password input
 values were already redacted; the marker extends that to page text the page
-declares secret (#379). Screenshots, PDFs and recordings blank the marked boxes, and
-password, one-time-code and card fields, before capture — see TOOLS.md for the full contract.
+declares secret (#379). `page.screenshot()`, `locator.screenshot()`, `session.screenshot()`,
+`page.pdf()` and `page.video()` blank the marked boxes, and password, one-time-code and card
+fields — see TOOLS.md for the full contract and its limits.
 
 ## Scrolling is a first-class problem
 
