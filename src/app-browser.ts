@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { appResourceReader, type AppResource } from "./app-resource.ts";
+import { ensureBackupExcluded, type BackupExclusionRunner } from "./app-profile-backup.ts";
 import { findBrowserBinary } from "./browser-binary.ts";
 import type { BrowserConnection } from "./connection.ts";
 import {
@@ -13,6 +14,11 @@ import {
   writeBrowserPidFile,
 } from "./browser-process.ts";
 import { blockExternalApps } from "./external-apps.ts";
+import {
+  appOwnedProfileCapability,
+  backupExclusionRunnerCapability,
+  pipePlatformCapability,
+} from "./internal-capability.ts";
 import { probeOnce, tryAcquire } from "./lock-backend.ts";
 import { windowArgs } from "./managed-launch.ts";
 import { connectPipe } from "./pipe.ts";
@@ -40,8 +46,11 @@ export interface AppBrowserOptions {
   readonly browserArgs?: readonly string[];
   /** The page the first tab opens. Default about:blank. */
   readonly url?: string;
+  /** How long `launchAppBrowser` waits for the started browser to answer. Default: 60 s on macOS, otherwise 10 s. */
+  readonly readinessTimeoutMs?: number;
   readonly platform?: NodeJS.Platform;
   readonly env?: Env;
+  readonly [backupExclusionRunnerCapability]?: BackupExclusionRunner;
 }
 
 export interface AppBrowser {
@@ -57,6 +66,11 @@ export interface AppBrowser {
 
 export class NoBrowserError extends Error {
   override readonly name = "NoBrowserError";
+}
+
+// macOS checks a browser once, when a new or updated copy first starts, before it can answer.
+export function appReadinessTimeoutMs(platform: NodeJS.Platform): number | undefined {
+  return platform === "darwin" ? 60_000 : undefined;
 }
 
 const NO_BROWSER = "Chrome or Chromium is not installed; install one or pass browserPath";
@@ -84,6 +98,20 @@ function appStateDir(options: AppBrowserOptions): string {
   return join(options.dir, "profiles", name);
 }
 
+/** mkdir leaves an existing folder as it is, so one that others may enter, a link and another user's folder are refused. */
+function assertOwnerOnlyFolder(folder: string): void {
+  if (process.platform === "win32") return;
+  const found = lstatSync(folder);
+  const problem = !found.isDirectory()
+    ? "is not a real folder"
+    : found.uid !== process.getuid?.()
+      ? "belongs to another user"
+      : (found.mode & 0o777) !== 0o700
+        ? `has mode ${(found.mode & 0o777).toString(8).padStart(4, "0")} instead of 0700; run chmod 700 on it if it is yours`
+        : null;
+  if (problem) throw new Error(`the app browser folder ${folder} ${problem}`);
+}
+
 function browserPathOf(options: { readonly browserPath?: string | undefined }): string | null {
   if (options.browserPath !== undefined && options.browserPath !== "") return options.browserPath;
   return findBrowserBinary();
@@ -102,6 +130,9 @@ export function appBrowserPrerequisites(
 function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "dir"> = {}): string[] {
   const platform = options.platform ?? process.platform;
   const size = options.windowSize ?? { width: 1280, height: 800 };
+  const browserArgs = options.browserArgs ?? [];
+  const forwardedArgs =
+    platform === "darwin" ? browserArgs.filter((arg) => !/^--use-mock-keychain(?:=|$)/i.test(arg)) : browserArgs;
   return [
     `--user-data-dir=${profileDir}`,
     "--no-first-run",
@@ -109,13 +140,15 @@ function appBrowserArgs(profileDir: string, options: Omit<AppBrowserOptions, "di
     `--window-size=${size.width},${size.height}`,
     ...(options.headless === true ? ["--headless"] : []),
     ...(platform === "linux" ? ["--password-store=basic"] : []),
-    ...(options.browserArgs ?? []),
+    ...(platform === "darwin" ? ["--use-mock-keychain"] : []),
+    ...forwardedArgs,
   ];
 }
 
 type Prepared = {
   readonly profile: string;
   readonly browserPath: string;
+  readonly platform: NodeJS.Platform;
   readonly display: AppDisplay;
   readonly args: string[];
   readonly env: Env;
@@ -130,6 +163,14 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   const dir = appStateDir(options);
   const profile = join(dir, "profile");
   mkdirSync(profile, { recursive: true, mode: 0o700 });
+  assertOwnerOnlyFolder(profile);
+  let browserEnv = env;
+  if (platform === "darwin") {
+    const crashDumps = join(dir, "crashpad");
+    mkdirSync(crashDumps, { recursive: true, mode: 0o700 });
+    assertOwnerOnlyFolder(crashDumps);
+    browserEnv = { ...env, BREAKPAD_DUMP_LOCATION: crashDumps };
+  }
   const browserPath = browserPathOf(options);
   if (browserPath === null) throw new NoBrowserError(NO_BROWSER);
   const lockPath = join(dir, "app-profile.flock");
@@ -145,6 +186,10 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
   };
   try {
     if (lock) await probeOnce(lockPath);
+    const exclusionRunner = options[backupExclusionRunnerCapability];
+    // A named profile owns its whole folder. Without a name `dir` is the caller's and may hold other data.
+    const kept = options.profileName === undefined ? [profile, join(dir, "crashpad")] : [dir];
+    await ensureBackupExcluded(dir, kept, exclusionRunner ? { platform, run: exclusionRunner } : { platform });
     if (options.blockExternalApps !== false) blockExternalApps(profile);
     display =
       options.headless === true ? { env: {}, stop: async () => undefined } : await startDisplay({ platform, env, dir });
@@ -152,7 +197,15 @@ async function prepareAppBrowser(options: AppBrowserOptions): Promise<Prepared> 
     await release();
     throw error;
   }
-  return { profile, browserPath, display, args: appBrowserArgs(profile, { ...options, platform }), env, release };
+  return {
+    profile,
+    browserPath,
+    platform,
+    display,
+    args: appBrowserArgs(profile, { ...options, platform }),
+    env: browserEnv,
+    release,
+  };
 }
 
 /**
@@ -181,6 +234,9 @@ export async function launchAppBrowser(options: AppBrowserOptions): Promise<AppB
       browserArgs: prepared.args,
       spawnOptions: { env: { ...prepared.env, ...display.env } },
       storageRoot: prepared.profile,
+      readinessTimeoutMs: options.readinessTimeoutMs ?? appReadinessTimeoutMs(prepared.platform),
+      [pipePlatformCapability]: prepared.platform,
+      [appOwnedProfileCapability]: true,
     });
     const page = await connection.newTab(options.url ?? "about:blank");
     return { connection, page, display, close, fetch: (url) => readResource(page, url) };

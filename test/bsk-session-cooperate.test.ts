@@ -72,7 +72,7 @@ function sharedTabClient(replies: Record<string, StubReply> = {}) {
             throw new BskRpcError(
               "permission_denied",
               "This action requires the context returned by the latest cooperate sync",
-              { reason: "cooperation_sync_required" },
+              { reason: "cooperation_sync_required", effect_state: "none" },
             );
           }
           const reply = target[method];
@@ -97,7 +97,10 @@ const refusedForSync = (error: unknown) =>
 
 test("a cooperate sync's context and dependencies reach every action the extension gates", async () => {
   const client = sharedTabClient({
-    "tool.evaluate": { ok: true, value: { tree: "", refs: {}, css: {} } },
+    "tool.evaluate": {
+      ok: true,
+      value: { tree: "", refs: {}, css: {}, held: false, changed: false, covered: true, document: 1 },
+    },
     "tool.screenshot_full_page": { capture_id: "cap-full", width: 1, height: 1, format: "png", byte_size: 0 },
     "tool.screenshot_read": { data_base64: "", next_offset: 0, eof: true },
   });
@@ -135,28 +138,29 @@ test("a cooperate sync's context and dependencies reach every action the extensi
     ["tool.wheel", () => session.wheel({ deltaY: 10, ...shared })],
     ["tool.evaluate", () => session.evaluate("1", shared)],
     ["tool.evaluate", () => bskSnapshot(session, shared)],
-    ["tool.screenshot_release", () => session.screenshot({ fullPage: true, ...shared })],
     ["tool.tab_close", () => session.tabClose(7, shared)],
     ["tool.window_resize", () => session.resize(800, 600, shared)],
     ["tool.emulate", () => session.emulate({ off: true, ...shared })],
     ["tool.drag", () => session.drag({ selector: "#a" }, { target: { selector: "#b" }, ...shared })],
+    // A screenshot starts and ends with a script. The first carries the caller's metadata; the steps after it sync by
+    // themselves, which supersedes the caller's context, so this stays last.
+    ["tool.evaluate", () => session.screenshot({ fullPage: true, ...shared })],
   ];
   for (const [method, act] of actions) {
+    const before = client.calls.length;
     await act();
-    const sent =
-      method === "tool.screenshot_release"
-        ? client.calls.findLast((c) => c.method === "tool.screenshot_full_page")
-        : lastCall(client);
+    const sent = client.calls[before];
     assert.equal(lastCall(client).method, method);
     const metadata = Object.fromEntries(Object.keys(bound).map((key) => [key, sent?.params[key]]));
     assert.deepEqual(metadata, bound, method);
   }
 
   // A newer sync supersedes the old context: reusing it is refused, the new one is accepted.
-  const next = await session.cooperate("sync");
+  const next = contextIdOf(await session.cooperate("sync"));
   await assert.rejects(session.click("@e3", { context: contextIdOf(synced) }), refusedForSync);
-  await session.click("@e3", { context: contextIdOf(next) });
-  assert.deepEqual(lastCall(client).params, { session_id: "abcd", ref: "@e3", context_id: "ctx-2" });
+  await assert.rejects(session.screenshot({ fullPage: true, context: contextIdOf(synced) }), refusedForSync);
+  await session.click("@e3", { context: next });
+  assert.deepEqual(lastCall(client).params, { session_id: "abcd", ref: "@e3", context_id: next });
 });
 
 // API contract: a misspelt shared-tab option must not silently send an action with no context.
@@ -180,8 +184,8 @@ test("a gated action throws on an option it does not know instead of dropping it
 // Protocol contract: skills/omowright/references/browserskill.md promises these reads need no
 // cooperate sync, so each must reach only BrowserSkill read tools and send no context_id.
 test("documented reads need no cooperation context", async () => {
-  const names = ["snapshot", "getHtml", "screenshot"] as const;
-  const client = sharedTabClient({ "tool.screenshot": { image_base64: "", width: 1, height: 1 } });
+  const names = ["snapshot", "getHtml"] as const;
+  const client = sharedTabClient();
   const session = new BskSession(client, { sessionId: "abcd" });
   for (const name of names) {
     assert.equal(typeof session[name], "function", `unknown documented read: ${name}`);

@@ -23,6 +23,10 @@ const signalLog = process.env["FAKE_SIGNAL_LOG"];
 const record = (event: string) => {
   if (signalLog) appendFileSync(signalLog, `${event} ${Date.now()}\n`);
 };
+const argvLog = process.env["FAKE_ARGV_LOG"];
+if (argvLog) appendFileSync(argvLog, `${JSON.stringify(process.argv.slice(2))}\n`);
+const envLog = process.env["FAKE_ENV_LOG"];
+if (envLog) appendFileSync(envLog, `${process.env["BREAKPAD_DUMP_LOCATION"] ?? ""}\n`);
 if (mode === "exit-early") {
   record("START");
   let text = "FATAL: fake browser cannot start\n";
@@ -70,7 +74,10 @@ if (mode === "mute-cdp") {
       if (msg.method === "Browser.close") {
         record("CLOSE");
         output.write(JSON.stringify({ id: msg.id, result: {} }) + "\0", () => {
-          if (process.env["FAKE_ON_CLOSE"] !== "ignore") process.exit(0);
+          if (process.env["FAKE_ON_CLOSE"] === "ignore") return;
+          const delay = Number(process.env["FAKE_CLOSE_EXIT_MS"] ?? 0);
+          if (delay > 0) setTimeout(() => process.exit(0), delay);
+          else process.exit(0);
         });
         continue;
       }

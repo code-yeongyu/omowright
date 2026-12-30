@@ -51,7 +51,7 @@ async function start(): Promise<PipeBrowser> {
   releases.push(() => removeTreeSync(ud));
   const browser = await connectPipe({
     browserPath: SHELL,
-    browserArgs: ["--headless", "--no-first-run", `--user-data-dir=${ud}`],
+    browserArgs: ["--headless", "--no-first-run", "--site-per-process", `--user-data-dir=${ud}`],
     storageRoot: ud,
   });
   releases.push(() => browser.close());

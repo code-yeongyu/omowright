@@ -85,7 +85,7 @@ async function sessionsFor(engine: ProfileEngine, options: ListSessionsOptions):
           note: "Aside sub-profiles belong to a live Aside connection; pass aside.session to list them",
         };
       }
-      return { items: await listAsideSubProfiles(session) };
+      return { items: await listAsideSubProfiles(session, options.aside?.includeNotes) };
     }
     case "bsk":
       return { items: await listBskSessions(options.bsk) };
