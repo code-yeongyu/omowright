@@ -10,6 +10,7 @@ import { PipeCdpClient } from "../../src/pipe.ts";
 export const fixture = fileURLToPath(new URL("./fake-pipe-browser.ts", import.meta.url));
 export const groupHarness = fileURLToPath(new URL("./pipe-group-harness.ts", import.meta.url));
 export const TERM_GRACE_MS = 5_000;
+export const SIGNAL_GRACE_MS = 2_000;
 
 export function scratchDir() {
   return mkdtempSync(path.join(os.tmpdir(), "omowright-lifecycle-"));

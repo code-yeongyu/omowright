@@ -106,11 +106,47 @@ on returned objects. Those are not independently registered kernel tools.
   Each uses its own `<dir>/profiles/<name>/profile` and display state. Closing
   one leaves the other open; reopening the same name reuses its state. Supply
   a private app-owned `dir`; no profile discovery, copying or account creation
-  takes place. Omit `profileName` to keep using `<dir>/profile`.
+  takes place. Omit `profileName` to keep using `<dir>/profile`. An existing
+  profile folder must be a real folder of the same user with mode `0700`, else
+  the launch fails. On macOS, cookies in such a profile are encrypted with a
+  fixed key, not one from the login keychain: the folder's permissions and its
+  exclusion from backups protect them, and the same user can read them. Keep
+  `dir` out of Desktop, Documents and other folders iCloud may sync. The profile
+  and the `crashpad` folder beside it are excluded from backups at each start; a
+  failed exclusion warns once and still starts. `browserPath`
+  may point to a separately installed Chromium-family browser, which an
+  application can use to pin a browser version.
 - `hostAppBrowser({ dir, profileName?, browserPath?, headless? })` — the same preset with the
   raw DevTools pipe handed to the caller: `{ pipe: { readStream, writeStream }, exited, display, close() }`.
   For a host that relays clients over it and keeps sessions of its own; `close()` quits the browser over its
   pipe first, and a start that fails after spawn quits the browser before rejecting.
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` — **host setup**. Install
+  or reuse the package's pinned Chrome for Testing 159.0.8154.112 build under
+  `dir` and returns `{ path, version }`; pass `path` as `browserPath` to
+  `launchAppBrowser` or `hostAppBrowser`. It never changes the default browser:
+  `findBrowserBinary`, `detectBrowsers` and the default choice stay as they
+  are. An existing complete install returns without network access. Partial
+  downloads stay in `dir` with a saved ETag beside the partial archive and
+  continue with HTTP Range and If-Range; every 206 must match that ETag and
+  the Content-Range start and total, and a changed file, ignored range or
+  mismatched response restarts from zero. Retries are bounded with growing
+  pauses, stalls are retried, and a slow progressing download has no total
+  time limit. Byte size and SHA-256 are verified before unpacking; a wrong sum
+  deletes the archive and fails without looping. The SHA-256
+  identifies the browser: Chrome for Testing carries no publisher's signature on
+  Apple silicon. Unpacking preserves symlinks and executable bits (`/usr/bin/ditto`; Windows
+  `SystemRoot\System32\tar.exe`; Linux built-in ZIP extraction), rejects
+  entries that escape the target folder, exposes the browser by atomic rename
+  and removes the archive after success. Concurrent callers serialize through
+  the package lock and share the result or take over if the first exited. The
+  directory and work folders are mode 0700; free space for the archive plus
+  unpacked browser (about 620 MB) is checked before starting. `onProgress`
+  receives `{ product: "chrome-for-testing", version, phase: "downloading" |
+  "checking" | "unpacking" | "done", received, total, resumed }`, throttled
+  to about four updates per second; `signal` aborts cleanly and keeps the
+  partial file. Only the fixed official address is used and redirects are
+  refused; proxy settings follow the runtime. A pinned browser gets no updates
+  by itself; a new version comes with a new version of this package.
 - `app.fetch(url)` — read a resource in the standard app browser's current
   document origin. The host supplies exact absolute `readableUrls` when it
   launches the app (none by default). Relative inputs resolve against the
@@ -521,9 +557,10 @@ structural pseudo-classes (`:nth-child()`, `:first-of-type`, `:enabled`, ...)
 still run. `requestHuman`'s `until.selector`, like its predicate, runs page
 JS directly and is not covered.
 
-Screenshots blank the pixels too. Every screenshot omowright controls — viewport, clipped,
-element and full-page `page.screenshot`, locator screenshots, the captcha `readText`
-helper, CUA and trace step shots — flows through one choke point that first injects a
+Captures blank the pixels too. These calls — `page.screenshot()` (viewport, clipped and
+full-page), `locator.screenshot()`, `page.pdf()`, `page.video()` and an attached session's
+`session.screenshot()`, and what is built on them: `page.annotatedScreenshot()`, CUA and
+trace step shots and the captcha pictures — go through one choke point that first injects a
 temporary style rendering each marked element as an opaque black block of its own box,
 captures, then removes the style, so the page is exactly restored even when the capture
 fails. Everything a marked element paints turns black: its text, input values, children,
@@ -531,25 +568,36 @@ pseudo-element content, the content of a marked `<img>`, `<canvas>` or `<video>`
 shadow tree of a marked host (open or closed), and the frames it hosts. Every frame the
 text outputs seal stays blank in pixels too: a marked `<iframe>`, `<frame>`, `<object>` or
 `<embed>` of any origin, a frame inside a marked element, and every frame below either.
-The style is injected into the document, every open shadow root and every same-origin
-frame document, because a light-DOM stylesheet reaches none of those; a page without a
-marked element is not touched. Overlapping captures share one page-wide hold, and the
-injection and removal count against the `timeout` of `page.screenshot`. Three limits
-remain: a marker inside a cross-origin frame's own document is unreachable from the
-parent page (mark the iframe itself instead); a marked host styled `display: contents`
-with a closed shadow root has no box to blank and a closed root cannot be styled, so its
-shadow content shows (mark an element inside it, or a wrapper that has a box); and a page
-can outrank the blanking with its own `!important` inline styles on a marked element —
-the marker is the page's own declaration, so a page fighting it is out of contract.
-`page.pdf()` renders without blanking, and `page.evaluate` with your own JS reads the DOM
-directly and is likewise not redacted.
+The style is injected into the document, every open shadow root and every frame's document,
+of any origin; a document without a marked element is not touched. Overlapping captures
+share one page-wide hold, and the injection and removal count against the `timeout` of
+`page.screenshot`.
 
-`page.video()` recordings hold the blanking for the whole recording, in place and painted
-before the first frame is streamed, and markers added to the page while it records are
-blanked at once. One window remains: a shadow root or same-origin frame created during the
-recording, or the new document after a navigation, is blanked only from the frame after it
-first appears, so that one frame can show it. Stop the recording before navigating to or
-rendering such a secret.
+A field that asks for a password, a one-time code or a card is blanked without a marker, and
+also with `data-sensitive="false"`: `input[type=password]`, and any element whose
+`autocomplete` names `current-password`, `new-password`, `one-time-code`, `cc-number`,
+`cc-csc`, `cc-exp`, `cc-exp-month` or `cc-exp-year`. A field that says none of this at the
+time of the picture (a password field switched to `type="text"` included) is marked by the
+page or by `fillSecret`.
+
+A capture checks itself: every marked element has to render blank before the picture and
+still be blank after it, in the same documents. A page that changed in between is captured
+again, up to three times, and then the call rejects, as it does when a document gives no
+answer or cannot be blanked (a page that outranks the blanking with its own `!important`
+inline style included).
+
+Limits: an attached session runs scripts in the top document only, so for
+`session.screenshot()` mark a cross-origin iframe itself; no script reaches into a closed
+shadow root, so mark its host rather than an element inside it; and a marked host styled
+`display: contents` with a closed shadow root has no box to blank (mark a wrapper that has
+one). `page.evaluate` with your own JS reads the DOM directly and is not redacted, and
+neither is a tool you call by name (`session.tool(...)`, its `video` and `record_*` tools
+included, and `page.cdp.send(...)`).
+
+`page.video()` recordings hold the blanking for the whole recording. A frame is written only
+when every document rendered blank at the time the frame was composed; any other frame is
+replaced by a screenshot. While the page cannot be captured, the recording keeps its last
+frame.
 
 ## Fill by secret reference (fillSecret)
 
@@ -584,12 +632,17 @@ The value is never in the answer or in an error a failed fill raises. `page.eval
 your own JS still reads the field's DOM value; keeping that out of a transcript is the
 host's job (senpi scrubs a resolved value from every later output of the session).
 
-The BSK daemon path (`session.screenshot()`) is the one capture omowright does not
-control: the daemon's `screenshot` tool is a cooperation-exempt read, while `evaluate` —
-the only way to inject the blanking style into the remote page — is a gated action that
-needs the single-use context of the latest `cooperate` sync, which a screenshot cannot
-obtain without invalidating the caller's own context. Avoid BSK screenshots while a
-marked secret is visible, or mask it via the page's own CSS.
+On an attached session the blanking style is injected with `evaluate`, a gated action, so
+`session.screenshot()` syncs by itself and supersedes the context you hold: call
+`cooperate("sync")` again before the next action. A `context` you pass with
+`{ fullPage: true }` is still checked first. A session that is to run under the `target`
+policy makes its first `cooperate("sync", { controlPolicy: "target" })` before its first
+screenshot. When a person is using the tab, the screenshot waits a few seconds and then
+rejects with `cooperation_sync_required`. The picture is of the tab that was blanked, also
+when another one comes to the front. The person sees the black boxes while the picture is
+taken, for a full page as long as the capture runs. A picture whose page could not be
+restored is not returned; the blanking ends by itself after 30 seconds (a full-page capture
+adds its own `timeoutMs`, 120 seconds by default).
 
 ## Rules
 

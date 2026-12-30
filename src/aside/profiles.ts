@@ -107,7 +107,10 @@ export async function listAsideProfiles(options: AsideListOptions = {}): Promise
 
 const SUB_PROFILES_QUERY = `if (typeof subProfiles === "undefined" || subProfiles === null || typeof subProfiles.list !== "function") return [];\nreturn await subProfiles.list();`;
 
-export async function listAsideSubProfiles(session: AsideSessionLike): Promise<AsideSubProfileSession[]> {
+export async function listAsideSubProfiles(
+  session: AsideSessionLike,
+  includeNotes = false,
+): Promise<AsideSubProfileSession[]> {
   const entries = listOf(await session.run(SUB_PROFILES_QUERY));
   if (entries === undefined) {
     throw new ProfileListingError("aside_subprofiles_invalid", "Aside subProfiles.list() did not return a list");
@@ -137,7 +140,8 @@ export async function listAsideSubProfiles(session: AsideSessionLike): Promise<A
       temporary: true,
       status: text(entry["status"]) ?? "active",
       tabs,
-      notes,
+      noteCount: notes.length,
+      ...(includeNotes ? { notes } : {}),
       ...(createdAt === undefined ? {} : { createdAt }),
       ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
       ...(expiresAt === undefined ? {} : { expiresAt }),

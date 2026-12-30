@@ -512,6 +512,15 @@ async function attachOrLaunch(
 export async function listInstances(options: ListInstancesOptions = {}): Promise<InstanceStatus[]> {
   const root = path.resolve(options.registryRoot ?? DEFAULT_REGISTRY_ROOT);
   await ensureRegistryRoot(root);
+  return await readInstances(options, (recordPath) => restrictToOwner(recordPath, "file"));
+}
+
+/** Lists the instances as they are: no folder is created and no mode or ACL is changed. The root has to exist. */
+export async function readInstances(
+  options: ListInstancesOptions,
+  onRecord?: (recordPath: string) => Promise<void>,
+): Promise<InstanceStatus[]> {
+  const root = path.resolve(options.registryRoot ?? DEFAULT_REGISTRY_ROOT);
   const entries = await readdir(root, { withFileTypes: true });
   const records = await Promise.all(
     entries
@@ -521,7 +530,7 @@ export async function listInstances(options: ListInstancesOptions = {}): Promise
         const recordPath = path.join(root, entry.name);
         const { record } = await readRecord(recordPath, expectedName);
         if (!record) return null;
-        await restrictToOwner(recordPath, "file");
+        await onRecord?.(recordPath);
         const alive = isPidAlive(record.pid);
         let responsive = false;
         if (alive) {
