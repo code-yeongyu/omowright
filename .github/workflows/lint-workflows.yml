@@ -5,10 +5,12 @@ on:
     paths:
       - ".github/workflows/**"
       - "scripts/install-actionlint.sh"
+      - ".github/test-publish.rb"
   pull_request:
     paths:
       - ".github/workflows/**"
       - "scripts/install-actionlint.sh"
+      - ".github/test-publish.rb"
 
 permissions:
   contents: read
@@ -32,6 +34,9 @@ jobs:
       - name: Run actionlint
         id: actionlint
         run: ./actionlint -color -shellcheck=""
+
+      - name: Simulate npm release retries
+        run: ruby .github/test-publish.rb
 
       - name: Enforce mandatory workflow summary
         shell: bash
