@@ -13,7 +13,7 @@ on:
         type: boolean
         default: true
       hosted_fallback:
-        description: "Use hosted preparation after the InstaBox queue deadline"
+        description: "Use hosted tests after the InstaBox queue deadline"
         type: boolean
         default: false
       expected_sha:
@@ -35,7 +35,7 @@ env:
   EXPECTED_SHA: ${{ inputs.expected_sha }}
 
 jobs:
-  # This check runs beside preparation. Publish never waits for it. A queued
+  # This check runs beside tests. Publish never waits for it. A queued
   # job has no execution timeout and GitHub can only cancel the whole run.
   fallback:
     if: github.repository == 'code-yeongyu/omowright' && !inputs.hosted_fallback && github.run_attempt == 1
@@ -44,15 +44,15 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Select the pool from GitHub's preparation start time
+      - name: Select the pool from GitHub's test job start time
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with: &queue
           script: |
             const actions = github.rest.actions
             const run = { ...context.repo, run_id: context.runId }
             const { data } = await actions.listJobsForWorkflowRunAttempt({ ...run, attempt_number: 1 })
-            let job = data.jobs.find(j => j.name === 'prepare')
-            if (!job) throw Error('Missing preparation job')
+            let job = data.jobs.find(j => j.name === 'test')
+            if (!job) throw Error('Missing test job')
             const deadline = Date.parse(job.created_at) + 180000
             if (!Number.isFinite(deadline)) throw Error('Missing queue timestamp')
             const started = () => ['in_progress', 'completed'].includes(job.status) && job.started_at
@@ -65,7 +65,7 @@ jobs:
               }
             }
             if (started() && Date.parse(job.started_at) <= deadline) return
-            if (context.job === 'prepare') throw Error('InstaBox missed the queue deadline')
+            if (context.job === 'test') throw Error('InstaBox missed the queue deadline')
             const { version, expected_sha } = context.payload.inputs
             if ((expected_sha && expected_sha !== context.sha) ||
                 (process.env.DRY_RUN !== 'true' && (!expected_sha || context.ref !== 'refs/heads/main')))
@@ -74,14 +74,11 @@ jobs:
               ...context.repo, workflow_id: 'publish.yml', ref: process.env.GITHUB_REF_NAME,
               inputs: { version, expected_sha: context.sha, dry_run: process.env.DRY_RUN, hosted_fallback: 'true' }
             })
-            await core.summary.addRaw('InstaBox missed the three-minute deadline. Dispatched hosted preparation.').write()
+            await core.summary.addRaw('InstaBox missed the three-minute deadline. Dispatched hosted tests.').write()
             await actions.cancelWorkflowRun(run)
 
-  prepare:
+  test:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'code-yeongyu/omowright'
-    outputs:
-      manifest: ${{ steps.pack.outputs.manifest }}
-      artifact: ${{ steps.pack.outputs.artifact }}
     runs-on: ${{ (inputs.hosted_fallback || github.run_attempt > 1) && 'ubuntu-latest' || 'instabox-medium' }}
     permissions:
       contents: read
@@ -92,42 +89,23 @@ jobs:
         if: ${{ !inputs.hosted_fallback && github.run_attempt == 1 }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with: *queue
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
+          no-cache: true
           bun-version: "1.5.0"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: "24"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-      - name: Verify version and target
-        shell: bash
-        run: |
-          if [ -n "$EXPECTED_SHA" ] && [ "$GITHUB_SHA" != "$EXPECTED_SHA" ]; then
-            echo "::error::this run checked out $GITHUB_SHA but expected_sha is $EXPECTED_SHA; dispatch again from the verified commit"
-            exit 1
-          fi
-          pkg=$(node -p "require('./package.json').version")
-          if [ "$pkg" != "$VERSION" ]; then
-            echo "::error::package.json version is $pkg but the input version is $VERSION"
-            exit 1
-          fi
-          if [ "$DRY_RUN" != "true" ]; then
-            if [ -z "$EXPECTED_SHA" ]; then
-              echo "::error::a real publish needs expected_sha: the commit its dry run verified"
-              exit 1
-            fi
-            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-              echo "::error::a real publish must run from main, not $GITHUB_REF"
-              exit 1
-            fi
-          fi
-      - run: bun install --frozen-lockfile
+      - &install
+        run: bun install --frozen-lockfile
 
       # Ubuntu 24.04 runners restrict unprivileged user namespaces via AppArmor,
       # which makes Chromium's sandbox abort (SIGTRAP) at launch.
@@ -154,6 +132,61 @@ jobs:
         shell: bash
         run: bun run test 2>&1 | tee "$RUNNER_TEMP/bun-test.log"
 
+      - name: Workflow summary
+        if: always()
+        shell: bash
+        run: |
+          count() { grep -E "$2" "$1" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+' | head -n 1; }
+          {
+            echo "## Release tests (${{ job.status }})"
+            echo
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Status | ${{ job.status }} |"
+            echo "| Pool | ${{ runner.environment == 'self-hosted' && 'InstaBox' || 'GitHub hosted' }} |"
+            echo "| Browser | ${{ steps.browser.outputs.bin }} |"
+            echo "| bun test pass / fail | $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ pass$') / $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ fail$') |"
+            echo "| Ref | $GITHUB_REF_NAME |"
+            echo "| Commit | ${{ github.sha }} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pack:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'code-yeongyu/omowright'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    outputs:
+      manifest: ${{ steps.pack.outputs.manifest }}
+      artifact: ${{ steps.pack.outputs.artifact }}
+    steps:
+      - *checkout
+      - *bun
+      - *node
+      - name: Verify version and target
+        shell: bash
+        run: |
+          if [ -n "$EXPECTED_SHA" ] && [ "$GITHUB_SHA" != "$EXPECTED_SHA" ]; then
+            echo "::error::this run checked out $GITHUB_SHA but expected_sha is $EXPECTED_SHA; dispatch again from the verified commit"
+            exit 1
+          fi
+          pkg=$(node -p "require('./package.json').version")
+          if [ "$pkg" != "$VERSION" ]; then
+            echo "::error::package.json version is $pkg but the input version is $VERSION"
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ -z "$EXPECTED_SHA" ]; then
+              echo "::error::a real publish needs expected_sha: the commit its dry run verified"
+              exit 1
+            fi
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::a real publish must run from main, not $GITHUB_REF"
+              exit 1
+            fi
+          fi
+      - *install
+
       - name: Build through prepack and checksum the package
         id: pack
         shell: bash
@@ -171,26 +204,8 @@ jobs:
           path: package/
           if-no-files-found: error
 
-      - name: Workflow summary
-        if: always()
-        shell: bash
-        run: |
-          count() { grep -E "$2" "$1" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+' | head -n 1; }
-          {
-            echo "## Release preparation (${{ job.status }})"
-            echo
-            echo "| Field | Value |"
-            echo "| --- | --- |"
-            echo "| Status | ${{ job.status }} |"
-            echo "| Pool | ${{ runner.environment == 'self-hosted' && 'InstaBox' || 'GitHub hosted' }} |"
-            echo "| Browser | ${{ steps.browser.outputs.bin }} |"
-            echo "| bun test pass / fail | $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ pass$') / $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ fail$') |"
-            echo "| Ref | $GITHUB_REF_NAME |"
-            echo "| Commit | ${{ github.sha }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
   publish:
-    needs: prepare
+    needs: [test, pack]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -199,12 +214,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ${{ needs.prepare.outputs.artifact }}
+          name: ${{ needs.pack.outputs.artifact }}
 
       - name: Verify the exact package before upload
         shell: bash
         env:
-          MANIFEST: ${{ needs.prepare.outputs.manifest }}
+          MANIFEST: ${{ needs.pack.outputs.manifest }}
         run: |
           file="omowright-$VERSION.tgz"
           printf '%s\n' "$MANIFEST" | cmp - SHA256SUMS
@@ -225,7 +240,7 @@ jobs:
             --dry-run --offline --cache="$RUNNER_TEMP/empty-cache"
 
       # Check once immediately before publishing. A retry of just this job
-      # reuses preparation outputs from before the first upload.
+      # reuses pack outputs from before the first upload.
       - name: Publish with OIDC or resume a matching upload
         if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
         shell: bash
