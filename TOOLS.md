@@ -557,9 +557,10 @@ structural pseudo-classes (`:nth-child()`, `:first-of-type`, `:enabled`, ...)
 still run. `requestHuman`'s `until.selector`, like its predicate, runs page
 JS directly and is not covered.
 
-Screenshots blank the pixels too. Every screenshot omowright controls — viewport, clipped,
-element and full-page `page.screenshot`, locator screenshots, the captcha `readText`
-helper, CUA and trace step shots — flows through one choke point that first injects a
+Captures blank the pixels too. These calls — `page.screenshot()` (viewport, clipped and
+full-page), `locator.screenshot()`, `page.pdf()`, `page.video()` and an attached session's
+`session.screenshot()`, and what is built on them: `page.annotatedScreenshot()`, CUA and
+trace step shots and the captcha pictures — go through one choke point that first injects a
 temporary style rendering each marked element as an opaque black block of its own box,
 captures, then removes the style, so the page is exactly restored even when the capture
 fails. Everything a marked element paints turns black: its text, input values, children,
@@ -567,25 +568,36 @@ pseudo-element content, the content of a marked `<img>`, `<canvas>` or `<video>`
 shadow tree of a marked host (open or closed), and the frames it hosts. Every frame the
 text outputs seal stays blank in pixels too: a marked `<iframe>`, `<frame>`, `<object>` or
 `<embed>` of any origin, a frame inside a marked element, and every frame below either.
-The style is injected into the document, every open shadow root and every same-origin
-frame document, because a light-DOM stylesheet reaches none of those; a page without a
-marked element is not touched. Overlapping captures share one page-wide hold, and the
-injection and removal count against the `timeout` of `page.screenshot`. Three limits
-remain: a marker inside a cross-origin frame's own document is unreachable from the
-parent page (mark the iframe itself instead); a marked host styled `display: contents`
-with a closed shadow root has no box to blank and a closed root cannot be styled, so its
-shadow content shows (mark an element inside it, or a wrapper that has a box); and a page
-can outrank the blanking with its own `!important` inline styles on a marked element —
-the marker is the page's own declaration, so a page fighting it is out of contract.
-`page.pdf()` renders without blanking, and `page.evaluate` with your own JS reads the DOM
-directly and is likewise not redacted.
+The style is injected into the document, every open shadow root and every frame's document,
+of any origin; a document without a marked element is not touched. Overlapping captures
+share one page-wide hold, and the injection and removal count against the `timeout` of
+`page.screenshot`.
 
-`page.video()` recordings hold the blanking for the whole recording, in place and painted
-before the first frame is streamed, and markers added to the page while it records are
-blanked at once. One window remains: a shadow root or same-origin frame created during the
-recording, or the new document after a navigation, is blanked only from the frame after it
-first appears, so that one frame can show it. Stop the recording before navigating to or
-rendering such a secret.
+A field that asks for a password, a one-time code or a card is blanked without a marker, and
+also with `data-sensitive="false"`: `input[type=password]`, and any element whose
+`autocomplete` names `current-password`, `new-password`, `one-time-code`, `cc-number`,
+`cc-csc`, `cc-exp`, `cc-exp-month` or `cc-exp-year`. A field that says none of this at the
+time of the picture (a password field switched to `type="text"` included) is marked by the
+page or by `fillSecret`.
+
+A capture checks itself: every marked element has to render blank before the picture and
+still be blank after it, in the same documents. A page that changed in between is captured
+again, up to three times, and then the call rejects, as it does when a document gives no
+answer or cannot be blanked (a page that outranks the blanking with its own `!important`
+inline style included).
+
+Limits: an attached session runs scripts in the top document only, so for
+`session.screenshot()` mark a cross-origin iframe itself; no script reaches into a closed
+shadow root, so mark its host rather than an element inside it; and a marked host styled
+`display: contents` with a closed shadow root has no box to blank (mark a wrapper that has
+one). `page.evaluate` with your own JS reads the DOM directly and is not redacted, and
+neither is a tool you call by name (`session.tool(...)`, its `video` and `record_*` tools
+included, and `page.cdp.send(...)`).
+
+`page.video()` recordings hold the blanking for the whole recording. A frame is written only
+when every document rendered blank at the time the frame was composed; any other frame is
+replaced by a screenshot. While the page cannot be captured, the recording keeps its last
+frame.
 
 ## Fill by secret reference (fillSecret)
 
@@ -620,12 +632,17 @@ The value is never in the answer or in an error a failed fill raises. `page.eval
 your own JS still reads the field's DOM value; keeping that out of a transcript is the
 host's job (senpi scrubs a resolved value from every later output of the session).
 
-The BSK daemon path (`session.screenshot()`) is the one capture omowright does not
-control: the daemon's `screenshot` tool is a cooperation-exempt read, while `evaluate` —
-the only way to inject the blanking style into the remote page — is a gated action that
-needs the single-use context of the latest `cooperate` sync, which a screenshot cannot
-obtain without invalidating the caller's own context. Avoid BSK screenshots while a
-marked secret is visible, or mask it via the page's own CSS.
+On an attached session the blanking style is injected with `evaluate`, a gated action, so
+`session.screenshot()` syncs by itself and supersedes the context you hold: call
+`cooperate("sync")` again before the next action. A `context` you pass with
+`{ fullPage: true }` is still checked first. A session that is to run under the `target`
+policy makes its first `cooperate("sync", { controlPolicy: "target" })` before its first
+screenshot. When a person is using the tab, the screenshot waits a few seconds and then
+rejects with `cooperation_sync_required`. The picture is of the tab that was blanked, also
+when another one comes to the front. The person sees the black boxes while the picture is
+taken, for a full page as long as the capture runs. A picture whose page could not be
+restored is not returned; the blanking ends by itself after 30 seconds (a full-page capture
+adds its own `timeoutMs`, 120 seconds by default).
 
 ## Rules
 

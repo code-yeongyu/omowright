@@ -57,7 +57,13 @@ import {
   resolveSecret,
   splitSecretForBoxes,
 } from "./fill-secret.ts";
-import { holdSensitiveBlanking, type SensitiveBlankHold, withSensitiveBlanking } from "./sensitive-blank.ts";
+import {
+  holdSensitiveBlanking,
+  SENSITIVE_BLANK_GONE,
+  type SensitiveBlankDocument,
+  type SensitiveBlankHold,
+  withSensitiveBlanking,
+} from "./sensitive-blank.ts";
 import {
   annotatedScreenshot,
   type AnnotatedScreenshotOptions,
@@ -1039,6 +1045,7 @@ export interface PageFrameManager {
   getFrame(frameId: string | null): FrameRecord | null;
   hasSession(sessionId: string | undefined): boolean;
   collectDescendantFrames(frameId: string | null): FrameWalkEntry[];
+  framesKnown(timeoutMs?: number): Promise<void>;
   ensureInjected(frameId: string | null): Promise<number | null>;
   invalidateContext(frameId: string): void;
   resolveFrameIdForSnapshotPrefix(prefix: string): string | null;
@@ -1050,6 +1057,8 @@ export interface FrameWalkEntry {
   parentFrameId: string | null;
   depth: number;
 }
+
+const SENSITIVE_BLANK_WORLD = `omowright-sensitive-blank`;
 
 function isContextDestroyedError(xn: unknown) {
   let jn = xn instanceof Error ? xn.message : String(xn);
@@ -1069,14 +1078,15 @@ class FrameManager {
   #o: string | null = null;
   #s: string | null = null;
   #c: CdpUnsubscribe[] = [];
+  #attaching = new Set<Promise<void>>();
   onSessionInitialized?: (sessionId: string) => void;
   declare sessionSetup?: (sessionId: string) => unknown;
   constructor(xn: CoreCdpTransport, jn: string, Vn: string) {
     ((this.cdp = xn), (this.targetId = jn), (this.#a = Vn));
   }
-  #l<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>) => void) {
+  #l<E extends string>(xn: E, jn: (payload: CdpEventPayload<E>, sessionId: string) => void) {
     return this.cdp.on(xn, (xn, Vn) => {
-      this.#v(Vn.sessionId) && jn(xn);
+      Vn.sessionId !== void 0 && this.#v(Vn.sessionId) && jn(xn, Vn.sessionId);
     });
   }
   async initialize() {
@@ -1108,15 +1118,16 @@ class FrameManager {
             name: xn.targetInfo.title ?? ``,
             sessionId: xn.sessionId,
           };
-        (this.frames.set(jn, Vn),
-          (Vn.sessionId = xn.sessionId),
-          this.#p(xn.sessionId)
-            .then(async () => {
-              this.onSessionInitialized?.(xn.sessionId);
-              let jn = await this.#m(xn.sessionId, Vn.parentFrameId ?? xn.targetInfo.parentFrameId ?? null);
-              await this.ensureInjected(jn);
-            })
-            .catch(() => {}));
+        (this.frames.set(jn, Vn), (Vn.sessionId = xn.sessionId));
+        const attaching = this.#p(xn.sessionId)
+          .then(async () => {
+            this.onSessionInitialized?.(xn.sessionId);
+            let jn = await this.#m(xn.sessionId, Vn.parentFrameId ?? xn.targetInfo.parentFrameId ?? null);
+            await this.ensureInjected(jn);
+          })
+          .catch(() => {})
+          .finally(() => this.#attaching.delete(attaching));
+        this.#attaching.add(attaching);
       }),
     );
     await this.#p(this.#a);
@@ -1132,20 +1143,21 @@ class FrameManager {
     });
     ((this.#s = jn),
       this.#c.push(
-        this.#l(`Page.frameAttached`, (xn) => {
+        // A frame below an out-of-process frame is served by that frame's session, not by the page's.
+        this.#l(`Page.frameAttached`, (xn, eventSessionId) => {
           let jn = this.frames.get(xn.frameId);
           this.frames.set(xn.frameId, {
             frameId: xn.frameId,
             parentFrameId: xn.parentFrameId,
             url: jn?.url ?? ``,
             name: jn?.name ?? ``,
-            sessionId: jn?.sessionId ?? this.#a,
+            sessionId: jn?.sessionId ?? eventSessionId,
             isolatedContextId: jn?.isolatedContextId,
           });
         }),
       ),
       this.#c.push(
-        this.#l(`Page.frameNavigated`, (xn) => {
+        this.#l(`Page.frameNavigated`, (xn, eventSessionId) => {
           let jn = xn.frame,
             Vn = this.frames.get(jn.id);
           for (let { frameId: qn } of this.collectDescendantFrames(jn.id).slice(1)) {
@@ -1162,7 +1174,8 @@ class FrameManager {
               parentFrameId: jn.parentId ?? null,
               url: jn.url,
               name: jn.name ?? ``,
-              sessionId: Vn?.sessionId ?? this.#a,
+              // The session that reports a navigation is the one that serves the frame, also after a process change.
+              sessionId: eventSessionId,
               isolatedContextId: void 0,
             }),
             jn.parentId || (this.#i = jn.id),
@@ -1193,7 +1206,7 @@ class FrameManager {
         }),
       ));
     let { frameTree: Vn } = await this.#f(`Page.getFrameTree`);
-    (this.#d(Vn, null), await this.#u());
+    (this.#d(Vn, null, this.#a), await this.#u());
   }
   async #u() {
     await Promise.all([...this.frames.keys()].map((xn) => this.ensureInjected(xn)));
@@ -1203,6 +1216,22 @@ class FrameManager {
   }
   getFrame(xn: string | null) {
     return this.frames.get(xn) ?? null;
+  }
+  /** Resolves once every attached out-of-process frame has reported the frames below it. */
+  async framesKnown(timeoutMs?: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      if (timeoutMs !== void 0 && timeoutMs > 0)
+        timer = setTimeout(
+          () => reject(Error(`An out-of-process frame did not report its frames in ${timeoutMs}ms`)),
+          timeoutMs,
+        );
+    });
+    try {
+      while (this.#attaching.size > 0) await Promise.race([Promise.all(this.#attaching), expired]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   hasSession(xn: string | undefined) {
     if (this.#a === xn) return !0;
@@ -1280,7 +1309,7 @@ class FrameManager {
       (this.#a = xn),
       await this.initialize());
   }
-  #d(xn: CdpFrameTree, jn: string | null) {
+  #d(xn: CdpFrameTree, jn: string | null, sessionId: string) {
     let { frame: Vn } = xn,
       qn = this.frames.get(Vn.id);
     (this.frames.set(Vn.id, {
@@ -1288,11 +1317,11 @@ class FrameManager {
       parentFrameId: jn,
       url: Vn.url,
       name: Vn.name ?? ``,
-      sessionId: qn?.sessionId ?? this.#a,
+      sessionId: qn?.sessionId ?? sessionId,
       isolatedContextId: qn?.isolatedContextId,
     }),
       jn || (this.#i = Vn.id));
-    for (let jn of xn.childFrames ?? []) this.#d(jn, Vn.id);
+    for (let jn of xn.childFrames ?? []) this.#d(jn, Vn.id, sessionId);
   }
   async #f<M extends string>(xn: M, jn?: object) {
     return await this.cdp.send(xn, jn, this.#a);
@@ -1321,7 +1350,7 @@ class FrameManager {
   async #m(xn: string, jn: string | null) {
     let { frameTree: Vn } = await this.cdp.send(`Page.getFrameTree`, void 0, xn),
       qn = Vn.frame.parentId ?? jn ?? null;
-    return (this.#d(Vn, qn), Vn.frame.id);
+    return (this.#d(Vn, qn, xn), Vn.frame.id);
   }
   async #h(xn: string | null) {
     let jn = this.frames.get(xn);
@@ -6294,18 +6323,22 @@ class OmOVideo {
       await ei.ready();
       let si: SensitiveBlankHold;
       try {
-        si = await holdSensitiveBlanking((expression) => this.#e.evaluate(expression));
+        si = await holdSensitiveBlanking(() => this.#e.sensitiveBlankDocuments());
       } catch (xn) {
         throw (await ei.dispose(), xn);
       }
       let { promise: ti, resolve: ni } = Promise.withResolvers<VideoCompletion>(),
         ii = this.#e.cdp.on(`Page.screencastFrame`, (xn, Vn) => {
           if (Vn.sessionId !== jn) return;
-          si.refresh();
           let qn = Buffer.from(xn.data, `base64`),
-            Jn = xn.metadata?.timestamp ?? Date.now() / 1e3;
-          (ei.writeFrame(qn, Jn),
-            this.#e.cdp.send(`Page.screencastFrameAck`, { sessionId: xn.sessionId }, jn).catch(() => {}));
+            Jn = xn.metadata?.timestamp;
+          si.admit({
+            timestamp: Jn,
+            write: () => ei.writeFrame(qn, Jn ?? Date.now() / 1e3),
+            retake: async () => ei.writeFrame(await this.#e.screenshot({ type: `jpeg` }), Date.now() / 1e3),
+          })
+            .then(() => this.#e.cdp.send(`Page.screencastFrameAck`, { sessionId: xn.sessionId }, jn))
+            .catch(() => {});
         });
       ((this.#t = {
         completion: ti,
@@ -7480,19 +7513,19 @@ class OmOPage {
     let qn = jn && jn > 0 ? Date.now() + jn : void 0,
       Jn = () => (qn === void 0 ? jn : Math.max(1, qn - Date.now()));
     return await withSensitiveBlanking(
-      async (expression) => {
-        try {
-          let { result: xn, exceptionDetails: Vn } = await this._sendToTarget(
-            `Runtime.evaluate`,
-            { expression, returnByValue: !0 },
-            { timeoutMs: Jn() },
-          );
-          if (Vn) throw Error(formatRuntimeException(Vn, `Evaluation failed`));
-          return xn.value;
-        } catch (xn) {
-          throw rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
-        }
-      },
+      async () =>
+        (await this.sensitiveBlankDocuments(Jn)).map(({ key, scope, evaluate }) => ({
+          key,
+          scope,
+          evaluate: async (expression) => {
+            try {
+              return await evaluate(expression);
+            } catch (xn) {
+              let Vn = rewriteCaptureScreenshotError(xn, jn, `sensitive blanking`, `Runtime.evaluate`);
+              throw rewriteCaptureScreenshotError(Vn, jn, `sensitive blanking`, `Page.createIsolatedWorld`);
+            }
+          },
+        })),
       async () => {
         try {
           return await this._sendToTarget(`Page.captureScreenshot`, xn, { timeoutMs: Jn() });
@@ -7501,6 +7534,48 @@ class OmOPage {
         }
       },
     );
+  }
+  // Every document a capture of this page paints: its own first, then each frame's, which the page's document may be
+  // unable to enter. Each is evaluated in a world of its own, which the page's scripts cannot reach.
+  async sensitiveBlankDocuments(timeoutMs: () => number | undefined = () => void 0): Promise<SensitiveBlankDocument[]> {
+    await this.frameManager.framesKnown(timeoutMs());
+    const { mainFrameId } = this.frameManager;
+    const run = async (frameId: string, expression: string, retry = !0): Promise<unknown> => {
+      const frame = this.frameManager.getFrame(frameId);
+      if (!frame) {
+        if (frameId !== mainFrameId) return SENSITIVE_BLANK_GONE;
+        throw Error(`Main frame is not available`);
+      }
+      const options = () => ({
+        timeoutMs: timeoutMs(),
+        ...(frame.sessionId ? { preferredSessionId: frame.sessionId } : {}),
+      });
+      try {
+        const { executionContextId: contextId } = await this._sendToTarget(
+          `Page.createIsolatedWorld`,
+          { frameId, worldName: SENSITIVE_BLANK_WORLD },
+          options(),
+        );
+        const { result, exceptionDetails } = await this._sendToTarget(
+          `Runtime.evaluate`,
+          { expression, returnByValue: !0, awaitPromise: !0, contextId },
+          options(),
+        );
+        if (exceptionDetails) throw Error(formatRuntimeException(exceptionDetails, `Evaluation failed`));
+        return result.value;
+      } catch (error) {
+        const now = this.frameManager.getFrame(frameId);
+        // The frame loaded another document, moved to another process or went away in between.
+        if (retry && (!now || now.sessionId !== frame.sessionId || isContextDestroyedError(error)))
+          return await run(frameId, expression, !1);
+        throw error;
+      }
+    };
+    return this.frameManager.collectDescendantFrames(mainFrameId).map(({ frameId }) => ({
+      key: frameId,
+      scope: frameId === mainFrameId ? "page" : "frame",
+      evaluate: async (expression) => await run(frameId, expression),
+    }));
   }
   async annotatedScreenshot(xn: AnnotatedScreenshotOptions = {}): Promise<AnnotatedScreenshotResult> {
     return await annotatedScreenshot(this, xn);
@@ -7564,7 +7639,10 @@ class OmOPage {
         transferMode: `ReturnAsBase64`,
         width: formatPdfLength(xn.width),
       },
-      { data: qn } = await this._sendToTarget(`Page.printToPDF`, Vn),
+      { data: qn } = await withSensitiveBlanking(
+        () => this.sensitiveBlankDocuments(),
+        async () => await this._sendToTarget(`Page.printToPDF`, Vn),
+      ),
       Jn = Buffer.from(qn, `base64`);
     return (jn && (await mkdir(path.dirname(jn), { recursive: !0 }).catch(() => {}), await writeFile(jn, Jn)), Jn);
   }
