@@ -292,10 +292,26 @@ later runs reuse it and reject a conflicting seed. Never copy Google or
 1Password cookies between profiles. Full lifecycle:
 [`docs/cloakbrowser-persistent-profile.md`](docs/cloakbrowser-persistent-profile.md).
 
+## Whose profile: the user's, your own, or a throwaway one
+
+| Profile          | Use it for                                                               | Call                                                                 |
+| ---------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| The user's own   | Their accounts and open tabs, or acting in their name                    | `connectBrowser()`, `connectAside()`, `connectBrowserSkill()`        |
+| Your own, kept   | An account of your own, or work that repeats, unattended, out of the way | `launchAppBrowser({ dir, profileName })` (next section)              |
+| A throwaway one  | Public pages and tests                                                   | `connectPipe()` with a temporary `--user-data-dir`                   |
+
+`connectBrowser({ allow })` limits which engines may run. Leave `"cloak"` out when
+the user's sessions are needed: a CloakBrowser profile is not signed in as them.
+
+Afterwards, in the user's browser, close only the tabs you opened and end the
+session; it stays signed in and open. Close your own browser and keep its folder.
+Close a throwaway browser and delete its folder. The agent skill carries the same
+rules.
+
 ## Application browser preset
 
-An application that keeps its own long-lived browser can launch it with one call
-instead of carrying a launch wrapper:
+An application or agent that keeps its own long-lived browser can launch it with one
+call instead of carrying a launch wrapper:
 
 ```ts
 import { launchAppBrowser } from "omowright";
