@@ -254,8 +254,9 @@ bun add github:code-yeongyu/omowright
 ```
 
 Bun >= 1.5 or Node >= 22. Runtime dependencies are
-`ws` and `zod`. OmOWright never downloads a browser: point it at any Chromium,
-Chrome, a Chromium headless shell, or CloakBrowser.
+`ws` and `zod`. Point OmOWright at any Chromium, Chrome, a Chromium headless
+shell, or CloakBrowser. It downloads a browser only when you call
+`ensurePinnedBrowser()`.
 
 ## Agent skill
 
