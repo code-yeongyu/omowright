@@ -27,7 +27,7 @@ import type {
 } from "./cdp-protocol.ts";
 import { readProperty } from "./read-property.ts";
 import { NulFrameReader } from "./nul-frames.ts";
-import { targetCreationCapability } from "./internal-capability.ts";
+import { appOwnedProfileCapability, pipePlatformCapability, targetCreationCapability } from "./internal-capability.ts";
 import { SerialEmitter as Emittery } from "./serial-emitter.ts";
 import {
   CdpCommandTimeoutError,
@@ -44,7 +44,6 @@ export {
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const DEFAULT_READINESS_TIMEOUT_MS = 10_000;
-const GRACEFUL_CLOSE_TIMEOUT_MS = 2_000;
 const STDIO_TAIL_LIMIT = 16_384;
 const EXIT_STDERR_DRAIN_MS = 1_000;
 
@@ -78,6 +77,8 @@ export interface PipeCdpClientOptions {
   profileDir?: string;
   userDataDir?: string;
   profileName?: string;
+  [pipePlatformCapability]?: NodeJS.Platform;
+  [appOwnedProfileCapability]?: boolean;
 }
 
 export interface ConnectPipeOptions extends PipeCdpClientOptions {
@@ -165,6 +166,8 @@ export class PipeCdpClient implements CdpTransport {
   #readinessTimeoutMs: number;
   #browserPath: string;
   #browserArgs: readonly string[];
+  #platform: NodeJS.Platform;
+  #appProfile: boolean;
   #spawnOptions: Omit<SpawnOptions, "stdio">;
   #stdioTail = "";
   #stderrHead = "";
@@ -186,9 +189,13 @@ export class PipeCdpClient implements CdpTransport {
     profileDir,
     userDataDir,
     profileName,
+    [pipePlatformCapability]: platform = process.platform,
+    [appOwnedProfileCapability]: appProfile = false,
   }: PipeCdpClientOptions) {
     if (!browserPath && !link) throw new TypeError("PipeCdpClient requires browserPath");
-    if (process.platform === "darwin" && !link)
+    this.#platform = platform;
+    this.#appProfile = appProfile;
+    if (platform === "darwin" && !link && !appProfile)
       assertManagedArgs(browserArgs, { profileDir, userDataDir, profileName });
     this.#browserPath = browserPath ?? "";
     this.#link = link;
@@ -228,7 +235,8 @@ export class PipeCdpClient implements CdpTransport {
     // onto the caller's tty (it corrupted the senpi TUI). Pipe + drain into a
     // bounded tail kept for launch diagnostics.
     const stdio: StdioOptions = ["ignore", "pipe", "pipe", "pipe", "pipe"];
-    const managed = process.platform === "darwin" ? managedLaunch(this.#browserArgs) : null;
+    const managed =
+      this.#platform === "darwin" && !this.#appProfile ? managedLaunch(this.#browserArgs, this.#platform) : null;
     const launchArgs = windowArgs(managed?.browserArgs ?? this.#browserArgs);
     const profileDir = profileDirFromArgs(launchArgs);
     if (!managed) await reapOrphanedBrowser(profileDir);
@@ -571,37 +579,15 @@ export class PipeCdpClient implements CdpTransport {
     const child = this.#child;
     this.#child = undefined;
     if (child && child.exitCode === null) {
-      const exited = new Promise<unknown>((resolve) => child.once("exit", resolve));
       let quitRequested = false;
       if (this.#connected) {
-        // #dispatch, not send(): the client is already marked closed, and send() refuses a closed client.
-        await Promise.race([
-          this.#dispatch("Browser.close", undefined, undefined, {
-            timeoutMs: GRACEFUL_CLOSE_TIMEOUT_MS,
-          }).then(
-            () => {
-              quitRequested = true;
-            },
-            () => {},
-          ),
-          exited,
-        ]);
+        quitRequested = true;
+        // #dispatch, not send(): the client is already marked closed, and send() refuses a closed client. The request
+        // is written synchronously; terminateChild owns the wait for the browser to exit and its grace bounds.
+        this.#dispatch("Browser.close", undefined, undefined, { timeoutMs: 0 }).catch(() => {});
       }
       this.#connected = false;
       this.#failAll(Error("CDP pipe client closed"));
-      if (child.exitCode === null) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            exited,
-            new Promise((resolve) => {
-              timer = setTimeout(resolve, GRACEFUL_CLOSE_TIMEOUT_MS);
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-      }
       await terminateChild(child, { quitRequested });
       return;
     }
@@ -712,27 +698,10 @@ export class PipeCdpClient implements CdpTransport {
   }
 }
 
-export async function connectPipe({
-  browserPath,
-  browserArgs = [],
-  spawnOptions,
-  storageRoot,
-  commandTimeoutMs,
-  readinessTimeoutMs,
-  logId,
-  dialogPolicy,
-}: ConnectPipeOptions = {}) {
-  const client = new PipeCdpClient({
-    browserPath,
-    browserArgs,
-    spawnOptions,
-    commandTimeoutMs,
-    readinessTimeoutMs,
-    logId,
-    dialogPolicy,
-  });
+export async function connectPipe(options: ConnectPipeOptions = {}) {
+  const client = new PipeCdpClient(options);
   await client.ensureConnected();
-  const connection = new BrowserConnection(client, { storageRoot });
+  const connection = new BrowserConnection(client, { storageRoot: options.storageRoot });
   await connection.initialize();
   connection.browserProcess = client.childProcess;
   return connection;

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { listInstances } from "./instances.ts";
+import { readInstances } from "./instances.ts";
 import type { InstanceStatus } from "./instances.ts";
 import type { CloakInstanceSession, CloakListOptions, CloakStoredProfile } from "./profile-types.ts";
 
@@ -51,7 +51,7 @@ function isDirectory(dir: string): boolean {
 async function instancesOf(options: CloakListOptions): Promise<InstanceStatus[]> {
   const root = registryRootOf(options);
   if (!existsSync(root)) return [];
-  return listInstances({
+  return readInstances({
     registryRoot: root,
     ...(options.probeTimeoutMs === undefined ? {} : { probeTimeoutMs: options.probeTimeoutMs }),
   });

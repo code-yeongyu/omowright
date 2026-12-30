@@ -69,3 +69,36 @@ for (const transport of TRANSPORTS) {
     }
   });
 }
+
+test("connectAside says in one line which profile it connected to", async (t) => {
+  const lines: unknown[] = [];
+  t.mock.method(console, "warn", (line: unknown) => lines.push(line));
+  for (const options of [{ profile: "profile-1", incognito: true }, { profile: "profile-1" }, {}])
+    await (await connectAside({ asideCommand, ...options })).close();
+  assert.deepEqual(
+    lines.filter((line) => String(line).startsWith("[aside] connected")),
+    [
+      '[aside] connected to profile "profile-1", incognito window',
+      '[aside] connected to profile "profile-1"',
+      "[aside] connected to Aside's default profile",
+    ],
+  );
+});
+
+test("connectAside refuses a profile id that is empty or could be read as a flag, before it starts the CLI", async () => {
+  for (const profile of ["", "-x", "--host=other", "a\nb", "\u0000"]) {
+    let started = false;
+    await assert.rejects(
+      connectAside({
+        asideCommand,
+        profile,
+        spawn: (command, args, options) => {
+          started = true;
+          return spawnChild(command, args, options);
+        },
+      }),
+      /profile must be an Aside profile id/,
+    );
+    assert.equal(started, false, JSON.stringify(profile));
+  }
+});

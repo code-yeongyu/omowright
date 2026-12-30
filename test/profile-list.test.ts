@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -187,4 +187,59 @@ test("listProfiles reports a failing Aside profiles command instead of throwing"
   assert.equal(result.engines[0]?.ok, false);
   assert.equal(result.engines[0]?.count, 0);
   assert.match(result.engines[0]?.reason ?? "", /aside_profiles_failed/);
+});
+
+test(
+  "listing Cloak profiles and sessions changes no mode and creates nothing",
+  { skip: process.platform === "win32" && "POSIX mode bits" },
+  async () => {
+    const home = tempDir("omow-profile-readonly-");
+    try {
+      const profile = writeCloakProfile(home, "shared-cloak", 63498);
+      writeCloakRecord(home, "cloak-main", profile);
+      const registry = path.join(home, ".local", "share", "omowright", "instances");
+      const watched = [
+        registry,
+        path.join(registry, "cloak-main.json"),
+        profile,
+        path.join(profile, ".omowright-cloak.json"),
+      ];
+      for (const entry of watched) chmodSync(entry, statSync(entry).isDirectory() ? 0o755 : 0o644);
+      const modes = () => watched.map((entry) => (statSync(entry).mode & 0o777).toString(8));
+      const before = modes();
+      const cloak = { home, registryRoot: registry, profileDirs: [profile], probeTimeoutMs: 25 };
+      const listed = await listProfiles({ engines: ["cloak"], cloak });
+      const sessions = await listSessions({ engines: ["cloak"], cloak });
+      assert.equal(listed.profiles.length, 1);
+      assert.equal(sessions.sessions.length, 1);
+      assert.deepEqual(modes(), before);
+
+      const missing = path.join(home, "missing", "instances");
+      await listProfiles({ engines: ["cloak"], cloak: { home, registryRoot: missing } });
+      await listSessions({ engines: ["cloak"], cloak: { home, registryRoot: missing } });
+      assert.equal(existsSync(missing), false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+test("an Aside profile is listed with its known fields only", async () => {
+  const home = tempDir("omow-profile-fields-");
+  try {
+    const cli = path.join(home, "aside.mjs");
+    const extra = { email: "person@example.com", path: "/private/profile", cookies: 3 };
+    const answer = {
+      host: "this-mac",
+      profiles: [{ profileId: "p1", label: "Work", connected: true, ...extra }],
+      ...extra,
+    };
+    writeFileSync(cli, `console.log(${JSON.stringify(JSON.stringify(answer))})`);
+    const { profiles } = await listProfiles({ engines: ["aside"], aside: { asideCommand: [process.execPath, cli] } });
+    assert.deepEqual(profiles, [
+      { kind: "permanent", engine: "aside", id: "p1", label: "Work", connected: true, host: "this-mac" },
+    ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

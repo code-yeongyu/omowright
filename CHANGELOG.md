@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.1
+
+### Added
+
+- `connectAside({ profile })` connects to a chosen Aside profile, and `incognito: true` asks Aside for an incognito window. The incognito option hasn't been tried against a real browser yet. `connectAside()` prints one line naming the profile it connected to.
+- `listProfiles()` and `listSessions()` list the profiles and open sessions of Aside, BrowserSkill and CloakBrowser. They only read. The notes of an Aside sub-profile are counted; `includeNotes: true` returns them.
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs the package's pinned Chrome for Testing 159.0.8154.112 build into `dir` and returns `{ path, version }` for `browserPath`. Partial downloads resume with Range and ETag and Content-Range checks, size and SHA-256 are verified before unpacking, symlinks and executable bits are preserved, the finished browser appears by atomic rename, concurrent callers share the package lock, and `onProgress` reports downloading, checking, unpacking and done states at most about four times per second. A pinned browser gets no updates by itself; a new version comes with a new version of this package.
+
+### Changed
+
+- The README and the agent skill say when to use the user's own profile, your own kept one or a throwaway one, and how to leave each of them afterwards.
+- An application profile folder that already exists must be a real folder of the same user with mode `0700`; otherwise `launchAppBrowser()` and `hostAppBrowser()` fail and say what to change.
+- On macOS, cookies in an application profile are encrypted with a fixed key: the folder's permissions and its exclusion from backups protect them.
+- On macOS, the profile and the `crashpad` folder beside it are excluded from backups at every start. If that fails, the browser still starts and one warning says they may be included in backups.
+- `page.screenshot()`, `locator.screenshot()`, `session.screenshot()`, `page.pdf()` and `page.video()` render `data-sensitive` elements, password fields, and fields whose `autocomplete` names a password, a one-time code or a card as a black box. On a session, mark a cross-origin iframe itself.
+- These calls reject when they cannot show that these elements were blank. A recording replaces such a frame with a checked screenshot.
+- The frames below an out-of-process iframe, and an iframe that moved between processes, stay reachable.
+- `session.screenshot()` syncs by itself, so call `cooperate("sync")` again before the next action. It rejects while a person is using the tab.
+
+### Fixed
+
+- `launchAppBrowser()` on macOS launches its own persistent application profile instead of being refused as a managed browser, and keeps that profile across `close()` and the next start. `launchAppBrowser()` and `hostAppBrowser()` add one `--use-mock-keychain` switch for application-owned profiles, headed or headless; other macOS launches still require a disposable profile and refuse caller-owned profiles or keychain switches.
+- `launchAppBrowser()` waits up to 60 s for the browser on macOS, where the first start of a new or updated browser can take longer than 10 s. `readinessTimeoutMs` sets another limit; a browser that exits still fails the launch at once.
+- `close()` on a pipe connection and `hostAppBrowser()` gives the browser its quit grace after `Browser.close` before `SIGTERM`, then a bounded signal grace before `SIGKILL`. A last-moment cookie write is kept, and a browser that ignores the quit request still ends within the grace times.
+
 ## 0.6.0
 
 ### Added

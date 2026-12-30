@@ -106,8 +106,9 @@ string `"false"`): snapshots, locator reads and BSK output replace it with a
 `[redacted: sensitive]` placeholder that keeps the element's role and ref, while
 everything outside the subtree stays fully visible and clickable. Password input
 values were already redacted; the marker extends that to page text the page
-declares secret (#379). Screenshots blank the marked boxes before capture (the BSK
-daemon path excepted) — see TOOLS.md for the full contract.
+declares secret (#379). `page.screenshot()`, `locator.screenshot()`, `session.screenshot()`,
+`page.pdf()` and `page.video()` blank the marked boxes, and password, one-time-code and card
+fields — see TOOLS.md for the full contract and its limits.
 
 ## Scrolling is a first-class problem
 
@@ -255,8 +256,9 @@ bun add github:code-yeongyu/omowright
 ```
 
 Bun >= 1.5 or Node >= 22. Runtime dependencies are
-`ws` and `zod`. OmOWright never downloads a browser: point it at any Chromium,
-Chrome, a Chromium headless shell, or CloakBrowser.
+`ws` and `zod`. Point OmOWright at any Chromium, Chrome, a Chromium headless
+shell, or CloakBrowser. It downloads a browser only when you call
+`ensurePinnedBrowser()`.
 
 ## Agent skill
 
@@ -293,10 +295,31 @@ later runs reuse it and reject a conflicting seed. Never copy Google or
 1Password cookies between profiles. Full lifecycle:
 [`docs/cloakbrowser-persistent-profile.md`](docs/cloakbrowser-persistent-profile.md).
 
+## Whose profile: the user's, your own, or a throwaway one
+
+| Profile         | Use it for                                                               | Call                                                          |
+| --------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| The user's own  | Their accounts and open tabs, or acting in their name                    | `connectBrowser()`, `connectAside()`, `connectBrowserSkill()` |
+| Your own, kept  | An account of your own, or work that repeats, unattended, out of the way | `launchAppBrowser({ dir, profileName })` (next section)       |
+| A throwaway one | Public pages and tests                                                   | `connectPipe()` with a temporary `--user-data-dir`            |
+
+`connectBrowser({ allow })` limits which engines may run. Leave `"cloak"` out when
+the user's sessions are needed: a CloakBrowser profile is not signed in as them.
+
+When Aside has several profiles, `connectAside({ profile })` picks one by its id.
+`listProfiles()` lists the profiles of Aside, BrowserSkill and CloakBrowser, and
+`listSessions()` their open sessions. Both only read, and a browser that doesn't
+answer is reported instead of failing the call.
+
+Afterwards, in the user's browser, close only the tabs you opened and end the
+session; it stays signed in and open. Close your own browser and keep its folder.
+Close a throwaway browser and delete its folder. The agent skill carries the same
+rules.
+
 ## Application browser preset
 
-An application that keeps its own long-lived browser can launch it with one call
-instead of carrying a launch wrapper:
+An application or agent that keeps its own long-lived browser can launch it with one
+call instead of carrying a launch wrapper:
 
 ```ts
 import { launchAppBrowser } from "omowright";
@@ -310,6 +333,15 @@ await app.close();
 - The profile lives in `<dir>/profile` (mode `0700`); the browser is driven over
   a pipe, never a debugging port, and keeps its own identity (no user agent or
   automation flag).
+- A profile folder that already exists must be a real folder of the same user with
+  mode `0700`; otherwise the launch fails and says what to change.
+- On macOS, cookies in such a profile are encrypted with a fixed key, not one from
+  the login keychain: the folder's permissions and its exclusion from backups
+  protect them, and the same user of the computer can read them. Keep `dir` out of
+  Desktop, Documents and other folders iCloud may sync.
+- On macOS, the profile and the `crashpad` folder beside it are excluded from
+  backups at each start, a named profile with its whole folder. If that fails the
+  browser still starts and prints one warning.
 - Headed by default. On Linux without `DISPLAY` or `WAYLAND_DISPLAY` it starts a
   private Xvfb (no TCP listener, cookie in `<dir>`) and `close()` stops it;
   `headless: true` skips the display. macOS and Windows draw a normal window.
@@ -317,13 +349,14 @@ await app.close();
   the profile's URL policy, so no "Open application?" prompt can take the tab;
   `blockExternalApps: false` turns that off.
 - `browserPath` picks the binary (default: the first installed Chrome-family
-  browser); `appBrowserPrerequisites()` lists what would stop a launch on this
-  host, for a startup diagnostic.
+  browser); it may point to a separately installed Chromium-family browser,
+  which an application can use to pin a browser version.
+  `appBrowserPrerequisites()` lists what would stop a launch on this host, for
+  a startup diagnostic.
 - `locator.setInputFiles()` takes paths, one `{ name, mimeType, buffer }`
   payload or a list, and `null` to clear. A missing path, a directory or a
   target with no file input rejects with `FileInputError` (`code`:
   `missing_file`, `not_a_file`, `not_file_input`).
-
 
 ### Hosting the app browser's pipe
 
@@ -348,6 +381,65 @@ await hosted.close();
   the profile. `exited` settles when the browser process exits.
 - If anything fails after the browser started, it is quit before the call
   rejects; no browser outlives a failed `hostAppBrowser`.
+
+## Pinned browser (Chrome for Testing)
+
+An application that keeps a long-lived browser profile can install a fixed
+Chrome for Testing build once and pass its executable as `browserPath`:
+
+```js
+import { ensurePinnedBrowser, launchAppBrowser } from "omowright";
+
+const { path: browserPath, version } = await ensurePinnedBrowser({
+  dir: "/path/to/browser-store",
+  onProgress: (state) => console.log(state.phase, state.received, state.total, state.resumed),
+});
+const app = await launchAppBrowser({ dir: "/path/to/app-state", browserPath });
+console.log(version, app.page.url());
+await app.close();
+```
+
+- `ensurePinnedBrowser({ dir, onProgress?, signal? })` installs Chrome for
+  Testing 159.0.8154.112 from its official address
+  (`https://storage.googleapis.com/chrome-for-testing-public/`) into `dir` and
+  resolves `{ path, version }`. The version, address, byte size and SHA-256 for
+  every supported platform are constants in the package. A platform without an
+  entry fails with a clear error.
+- A pinned browser gets no updates by itself; a new version comes with a new
+  version of this package. `findBrowserBinary()`, `detectBrowsers()` and the
+  default browser choice are unchanged: pass `path` as `browserPath` to
+  `launchAppBrowser()` or `hostAppBrowser()` to use it, and the person's own
+  browser stays reachable when no `browserPath` is given.
+- An already complete install returns at once without network access.
+- Downloads resume after an interruption, including after the program ended:
+  the partial archive lives in `dir` beside its saved ETag, and a Range request
+  sends `If-Range`. Every 206 response must match the saved ETag and its
+  Content-Range start and total; a changed file, a mismatched or missing ETag,
+  a bad range, HTTP 416 or a plain 200 restarts from zero. Retries are bounded
+  with growing pauses, a stalled connection is detected and retried, and there
+  is no total time limit for a slow download that keeps progressing.
+- The archive's byte size and SHA-256 are checked before anything is unpacked;
+  a mismatch deletes the archive and fails plainly without retrying. The
+  finished browser appears by an atomic rename, and the archive is removed
+  after success.
+- The SHA-256 in this package is what identifies the browser: Chrome for Testing
+  carries no publisher's signature on Apple silicon.
+- Unpacking keeps symlinks and executable bits
+  (`/usr/bin/ditto` with an argument array; Windows `tar.exe` by absolute path
+  under `SystemRoot`; Linux built-in ZIP extraction without an extra package).
+  Archive entries that try to leave the target folder, including symlinks that
+  escape or are written through, are rejected before extraction.
+- Concurrent callers serialize through the package lock: one downloads, the
+  others wait and return the same result, or take over if the first exited.
+- Folders are mode `0700`. Free disk space for the archive plus the unpacked
+  browser (about 620 MB) is checked first and reported when insufficient.
+- `onProgress` receives machine-readable states
+  `{ product: "chrome-for-testing", version, phase: "downloading" | "checking" | "unpacking" | "done", received, total, resumed }`,
+  with byte updates throttled to about four per second and phase changes
+  delivered as they happen. Aborting `signal` stops cleanly and keeps the
+  partial file for the next call.
+- Only the fixed HTTPS address is used; redirects are refused. Proxy settings
+  are left to the runtime, as elsewhere in the package.
 
 ## Development
 

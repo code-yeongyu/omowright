@@ -34,6 +34,9 @@ export async function connectAside({
   callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
   spawn = spawnChild,
 }: ConnectAsideOptions = {}) {
+  // An empty id would open the default profile, and one that starts with a hyphen would be read as a CLI flag.
+  if (profile !== undefined && !/^[^\p{Cc}-][^\p{Cc}]*$/u.test(profile))
+    throw new TypeError("profile must be an Aside profile id: not empty, no leading hyphen, no control characters");
   let command = asideCommand;
   if (!command && autoSetup) {
     const setup = await asideOnboard({ env, account, installOnlyWithApp: true, ...(home ? { home } : {}) });
@@ -99,7 +102,10 @@ export async function connectAside({
   });
   session.cliUpdate = cliUpdate;
   try {
-    return await session.ready(startTimeoutMs);
+    await session.ready(startTimeoutMs);
+    const which = profile ? `profile ${JSON.stringify(profile)}` : "Aside's default profile";
+    console.warn(`[aside] connected to ${which}${incognito ? ", incognito window" : ""}`);
+    return session;
   } catch (error) {
     await session.close();
     if (!(error instanceof AsideReplError) || error.code !== "repl_start_timeout") throw error;
