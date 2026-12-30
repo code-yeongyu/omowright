@@ -50,6 +50,8 @@ export class AsideSession {
   #closed = false;
   declare engine: "aside";
   declare account: string | null;
+  declare profile: string | null;
+  declare incognito: boolean;
   declare sessionDir: string | null;
   /** What connectAside() did to keep the Aside CLI on its newest release before this session. */
   cliUpdate: AsideCliUpdate = uncheckedCliUpdate(null, "the session was not started by connectAside()");
@@ -61,6 +63,8 @@ export class AsideSession {
       callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
       protocol = "line",
       account = null,
+      profile = null,
+      incognito = false,
       respawn,
       startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
     }: AsideSessionOptions = {},
@@ -72,6 +76,8 @@ export class AsideSession {
     this.#startTimeoutMs = startTimeoutMs;
     this.engine = "aside";
     this.account = account;
+    this.profile = profile;
+    this.incognito = incognito;
     this.sessionDir = null;
   }
 

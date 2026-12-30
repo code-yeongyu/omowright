@@ -24,9 +24,21 @@ import { handleUpdateCommands, installedVersion } from "./fake-aside-update.ts";
 const VERSION = installedVersion(process.env["FAKE_ASIDE_CLI"] ?? "1.26.916.1741");
 const SCRIPT_AT_EOF = VERSION.startsWith("1.26.1107");
 const argv = process.argv.slice(2);
-const accountAt = argv.indexOf("--account");
-const account = accountAt === -1 ? null : argv[accountAt + 1];
-const args = accountAt === -1 ? argv : argv.filter((_, i) => i !== accountAt && i !== accountAt + 1);
+const optionValue = (flag: string): string | null => {
+  const at = argv.indexOf(flag);
+  return at === -1 ? null : (argv[at + 1] ?? null);
+};
+const hasFlag = (flag: string): boolean => argv.includes(flag);
+const account = optionValue("--account");
+const profile = optionValue("--profile");
+const incognito = hasFlag("--incognito");
+const withoutOption = (flag: string, input: string[]): string[] => {
+  const at = input.indexOf(flag);
+  return at === -1 ? input : input.filter((_, i) => i !== at && i !== at + 1);
+};
+let args = withoutOption("--account", argv);
+args = withoutOption("--profile", args);
+if (incognito) args = args.filter((arg) => arg !== "--incognito");
 await handleUpdateCommands(args, VERSION);
 if (args[0] === "--version") {
   process.stdout.write(`${VERSION}\n`);
@@ -39,6 +51,15 @@ if (args[0] === "account" && args[1] === "status") {
     "  u1  Local Account  signed out  profiles: Profile 1\n",
   ] as const;
   process.stdout.write(account === "u1" ? rows[1] : account === "u0" ? rows[0] : rows.join(""));
+  process.exit(0);
+}
+if (args[0] === "host" && args[1] === "profiles") {
+  if (process.env["FAKE_ASIDE_PROFILES_FAIL"]) {
+    process.stderr.write("profiles failed\n");
+    process.exit(2);
+  }
+  const profiles = JSON.parse(process.env["FAKE_ASIDE_PROFILES_JSON"] ?? "[]");
+  process.stdout.write(JSON.stringify({ host: process.env["FAKE_ASIDE_HOST"] ?? "local", profiles }) + "\n");
   process.exit(0);
 }
 if (args[0] === "repl" && args.includes("--help") && process.env["FAKE_ASIDE_HELP_HANG"]) {
@@ -87,8 +108,40 @@ const LIMIT_TEXT =
 const evalTimers = new Set<ReturnType<typeof setTimeout>>();
 let resetAfterEval = false;
 let failedAnswers = 0;
+interface FakeSubProfile {
+  name: string;
+  status: string;
+  tabs: number;
+  notes: string[];
+  createdAt: string;
+  lastUsedAt: string;
+}
+const subProfileRecords = new Map<string, FakeSubProfile>();
+const nowIso = () => new Date().toISOString();
+const subProfiles = {
+  list: async () => [...subProfileRecords.values()].map((record) => ({ ...record, notes: [...record.notes] })),
+  create: async (name: string) => {
+    if (typeof name !== "string" || name.trim() === "") throw new Error("sub-profile name is required");
+    const existing = subProfileRecords.get(name);
+    if (existing) return { ...existing, notes: [...existing.notes], created: false };
+    const at = nowIso();
+    const record: FakeSubProfile = { name, status: "active", tabs: 0, notes: [], createdAt: at, lastUsedAt: at };
+    subProfileRecords.set(name, record);
+    return { ...record, notes: [], created: true };
+  },
+  note: async (name: string, text: string) => {
+    const record = subProfileRecords.get(name);
+    if (!record) throw new Error(`no such sub-profile: ${name}`);
+    record.notes.push(String(text));
+    record.lastUsedAt = nowIso();
+    return { ...record, notes: [...record.notes] };
+  },
+  remove: async (name: string) => subProfileRecords.delete(name),
+};
 const makeContext = () =>
   vm.createContext({
+    cliOptions: { profile, incognito },
+    subProfiles,
     exitCli: (code: number) => process.exit(code),
     resetRepl: () => {
       resetAfterEval = true;
