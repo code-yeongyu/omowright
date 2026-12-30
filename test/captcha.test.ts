@@ -5,7 +5,7 @@ import { createCaptcha } from "../src/captcha.ts";
 const bounds = { x: 20, y: 40, width: 300, height: 80 };
 
 type FakeMouse = {
-  click(x: number, y: number): Promise<unknown>;
+  position?: { x: number; y: number };
   move(x: number, y: number, options?: unknown): Promise<unknown>;
   down(): Promise<unknown>;
   up(): Promise<unknown>;
@@ -26,7 +26,6 @@ function fixture() {
   const events: unknown[][] = [];
   const page: FakePage = {
     mouse: {
-      click: async (x, y) => events.push(["click", x, y]),
       move: async (x, y, options) => events.push(["move", x, y, options]),
       down: async () => events.push(["down"]),
       up: async () => events.push(["up"]),
@@ -46,18 +45,35 @@ test("default click lands on the left-center checkbox and returns the snapshot s
   assert.equal(await captcha.click(bounds, { settleMs: 0 }), "observed page");
   await captcha.click({ x: 20, y: 40, width: 24, height: 24 }, { settleMs: 0 });
   assert.deepEqual(events, [
-    ["click", 50, 80],
-    ["click", 32, 52],
+    ["move", 50, 80, undefined],
+    ["down"],
+    ["up"],
+    ["move", 32, 52, undefined],
+    ["down"],
+    ["up"],
   ]);
 });
 
 test("explicit point wins over the default target", async () => {
   const { captcha, events } = fixture();
   await captcha.click(bounds, { point: { x: 170, y: 80 }, approachSteps: 12, settleMs: 0 });
-  assert.deepEqual(events, [
-    ["move", 170, 80, { steps: 12 }],
-    ["click", 170, 80],
-  ]);
+  assert.deepEqual(events, [["move", 170, 80, { steps: 12 }], ["down"], ["up"]]);
+});
+
+test("a press travels from the pointer to the exact point and holds the button", async () => {
+  const { captcha, page, events } = fixture();
+  page.mouse.position = { x: 400, y: 300 };
+  const times: number[] = [];
+  for (const name of ["down", "up"] as const) {
+    page.mouse[name] = async () => times.push(performance.now());
+  }
+  await captcha.click(bounds, { point: { x: 170, y: 80 }, settleMs: 0 });
+  assert.ok(events.length > 20, `${events.length} moves`);
+  const [, firstX, firstY] = events[0] ?? [];
+  assert.ok(Math.hypot(Number(firstX) - 400, Number(firstY) - 300) < 5, "the first move starts slowly at the pointer");
+  assert.deepEqual(events.at(-1), ["move", 170, 80, undefined]);
+  assert.equal(times.length, 2);
+  assert.ok(Number(times[1]) - Number(times[0]) >= 60, "the button is held");
 });
 
 test("drag presses, moves in rounded steps and releases", async () => {

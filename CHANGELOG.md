@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+### Changed
+
+- On a page, `captcha.click()` moves on a curve from where the pointer is, waits a moment and holds the button for about a tenth of a second instead of jumping there and pressing for 0 ms. Puzzles that take several presses refused right answers before. A press takes up to about 1.5 s; `page.mouse.click()` and locator clicks are unchanged (#494).
+- `page.mouse.position` tells the last point the mouse moved to.
+- The CAPTCHA skill covers icons and characters pressed in an order, and panels that close when the pointer leaves them.
+
+### Security
+
+- The vision OCR refuses a plain `http` address outside this computer before it sends the API key or the picture (#494).
+
 ## 0.6.1
 
 ### Added

@@ -19,11 +19,16 @@ challenge, and hand over only a step that needs the user.
 |Slider, puzzle|`captcha.drag(handleCenter, targetCenter)`|
 |Text, numbers, a question about a picture|look at `captcha.capture(image)` yourself, or `captcha.readText(image)`, then fill the input|
 |Image grid|look at `captcha.capture(widget)`, `captcha.click(cell)` for each match, then the verify button, until no new round appears|
+|Icons or characters pressed in an order|`captcha.click(target, { settleMs: 300 })` for each one, in one cell; read the verdict after the last|
 |A button or arrows inside a large frame (Arkose)|`captcha.click(button)` with the button's own rectangle, read off `captcha.capture(frame)`|
 
 Rectangles are `{x, y, width, height}` in top-level viewport CSS pixels. Measure
 them right before each call, with the whole widget in view, and again after a
 scroll, a resize or a new round.
+
+A panel that opens on hover closes when the pointer leaves it. Open it, wait until
+its picture stands still and press in the same cell; presses on a closed panel are
+lost without an answer being counted.
 
 ## Measuring
 
@@ -77,9 +82,10 @@ puzzle, so capture it again instead of adjusting the old distance.
   - `point` - an explicit `{x, y}` inside the bounds. The default is 30 px from
     the left edge, where checkbox widgets draw the box, or the center of anything
     narrower than 60 px; vertically it is the middle.
-  - `approachSteps` - positive integer; moves to the point through that many
-    intermediate pointer events before clicking. Default: no approach move. A
-    session refuses it.
+  - `approachSteps` - positive integer; a straight approach through that many
+    pointer events. Default on a page: a curved move from where the pointer is,
+    a short look, and a held press, about a second in all. A session moves by
+    itself and refuses the option.
   - `settleMs` - wait before the snapshot, default 3000, 0 allowed.
 - `drag(from, to, opts?)` - two finite points. Options:
   - `steps` - positive integer number of moves between the points, default 20.
@@ -105,7 +111,8 @@ input went out.
 2. Otherwise, when `OMOWRIGHT_OCR_API_KEY` and `OMOWRIGHT_OCR_MODEL` are both
    set, a vision model through an OpenAI-compatible chat completions endpoint.
    `OMOWRIGHT_OCR_BASE_URL` changes the endpoint (default
-   `https://api.openai.com/v1`).
+   `https://api.openai.com/v1`). It must be `https`; plain `http` works only
+   for this computer.
 3. Otherwise macOS Vision (`macOSVisionOcr`), which throws on other platforms.
 
 `createVisionOcr({ apiKey, model, baseUrl?, timeoutMs? })` builds the same

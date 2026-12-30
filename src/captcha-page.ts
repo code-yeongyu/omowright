@@ -1,12 +1,14 @@
 import { compactSnapshot } from "./llm.ts";
 import type { SnapshotResult } from "./llm.ts";
-import type { CaptchaBounds, CaptchaDriver } from "./captcha-driver.ts";
+import type { CaptchaBounds, CaptchaDriver, CaptchaPoint } from "./captcha-driver.ts";
+import { planPress } from "./captcha-pointer.ts";
 
 export interface CaptchaPage {
   snapshot(): Promise<string | SnapshotResult>;
   mouse: {
     move(x: number, y: number, options?: { steps?: number }): Promise<unknown>;
-    click(x: number, y: number): Promise<unknown>;
+    /** Where the pointer is; without it a press starts at its own point. */
+    readonly position?: CaptchaPoint;
     down(): Promise<unknown>;
     up(): Promise<unknown>;
   };
@@ -20,8 +22,22 @@ export function delay(ms: number): Promise<void> {
 export function pageDriver(page: CaptchaPage): CaptchaDriver {
   return {
     async press(point, approachSteps) {
-      if (approachSteps !== undefined) await page.mouse.move(point.x, point.y, { steps: approachSteps });
-      await page.mouse.click(point.x, point.y);
+      const { moves, dwellMs, holdMs } = planPress(page.mouse.position ?? point, point, Math.random);
+      if (approachSteps !== undefined) {
+        await page.mouse.move(point.x, point.y, { steps: approachSteps });
+      } else {
+        for (const { x, y, waitMs } of moves) {
+          await page.mouse.move(x, y);
+          await delay(waitMs);
+        }
+      }
+      await delay(dwellMs);
+      await page.mouse.down();
+      try {
+        await delay(holdMs);
+      } finally {
+        await page.mouse.up();
+      }
     },
     async slide(from, to, { steps, holdMs }) {
       await page.mouse.move(from.x, from.y);

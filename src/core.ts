@@ -5642,6 +5642,10 @@ class OmOMouse {
   constructor(xn: MouseTarget, jn: ModifierState) {
     ((this.context = xn), (this.modifierState = jn));
   }
+  /** The last point this mouse moved to, in viewport CSS pixels. */
+  get position(): { x: number; y: number } {
+    return { x: this.#e, y: this.#t };
+  }
   async move(xn: number, jn: number, Vn: { steps?: number | undefined } = {}) {
     let qn = this.#e,
       Jn = this.#t,

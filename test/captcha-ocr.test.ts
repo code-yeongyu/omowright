@@ -99,6 +99,15 @@ test("vision OCR rejects a timeout with a typed error that has no status and omi
   );
 });
 
+test("vision OCR sends nothing over plain http to an address that is not loopback", async () => {
+  // Security contract: 0.0.0.0 reaches the same server, so a request that is sent anyway shows up here.
+  await withServer(answer("leaked"), async (baseUrl, seen) => {
+    const open = baseUrl.replace("127.0.0.1", "0.0.0.0");
+    await assert.rejects(createVisionOcr({ apiKey, model: "m", baseUrl: open })(png), VisionOcrError);
+    assert.equal(seen.length, 0);
+  });
+});
+
 test("vision OCR rejects a response that is not a chat completion", async () => {
   const reply = (res: ServerResponse) => {
     res.writeHead(200, { "content-type": "application/json" });

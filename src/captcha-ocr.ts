@@ -31,6 +31,14 @@ const VISION_OCR_INSTRUCTION =
 
 const VISION_OCR_REQUEST = "Read the text in this image.";
 
+/** The key and the picture travel to this address, so only a server on this computer may go without TLS. */
+function isPrivateTransport(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const { protocol, hostname } = new URL(address);
+  if (protocol === "https:") return true;
+  return protocol === "http:" && /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname);
+}
+
 function answerText(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null || !("choices" in body) || !Array.isArray(body.choices))
     return undefined;
@@ -45,6 +53,9 @@ export function createVisionOcr(config: VisionOcrConfig): CaptchaOcrEngine {
   const url = `${config.baseUrl ?? DEFAULT_BASE_URL}/chat/completions`;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   return async (png) => {
+    if (!isPrivateTransport(url)) {
+      throw new VisionOcrError("vision OCR needs an https address; plain http works only for this computer");
+    }
     let response: Response;
     try {
       response = await fetch(url, {
