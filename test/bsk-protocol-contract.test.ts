@@ -189,8 +189,9 @@ const CALLS: Record<string, (session: BskSession) => Promise<unknown>> = {
 
 async function sentByTypedCalls(): Promise<Map<string, Set<string>>> {
   const client = stubClient({
+    "tool.evaluate": { ok: true, tab_id: 7, value: { held: false, changed: false, covered: true, document: 1 } },
     "tool.screenshot": { image_base64: "", width: 1, height: 1, format: "png", tab_id: 7 },
-    "tool.screenshot_full_page": { capture_id: "cap-1", width: 1, height: 1, format: "png", byte_size: 0 },
+    "tool.screenshot_full_page": { capture_id: "cap-1", width: 1, height: 1, format: "png", tab_id: 7, byte_size: 0 },
     "tool.screenshot_read": { data_base64: "", eof: true },
   });
   const session = new BskSession(client, { sessionId: "abcd" });

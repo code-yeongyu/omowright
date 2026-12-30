@@ -67,7 +67,7 @@ async function withContext<T>(
 }
 
 function pageValue(reply: unknown): unknown {
-  if (optionalProperty(reply, "ok") === false) {
+  if (optionalProperty(reply, "ok") !== true) {
     const text = optionalProperty(optionalProperty(reply, "error"), "text");
     throw new Error(
       `the page could not be prepared for a screenshot: ${typeof text === "string" ? text : "unknown error"}`,
@@ -76,48 +76,60 @@ function pageValue(reply: unknown): unknown {
   return optionalProperty(reply, "value");
 }
 
-// A screenshot blanks what the page marks data-sensitive, which takes scripts, and the extension gates each script. The
-// caller's own metadata guards the first one, so a capture the caller bound to a context is still refused when it is
-// stale; every later step syncs by itself. `unverified` compares nothing about the page, so a page that keeps changing
-// does not refuse the script, while a person using the tab still does.
+// How long a blanked page stays so when its removal never arrives (the daemon is gone, the person keeps the tab).
+const LEASE_MS = 30_000;
+// The daemon's own deadline for a full-page capture.
+const FULL_PAGE_TIMEOUT_MS = 120_000;
+
+// A screenshot blanks the page's marked elements and secret fields, which takes scripts, and the extension gates each
+// script. The caller's own metadata guards the first one, so a capture the caller bound to a context is still refused
+// when it is stale, and is not taken again on a changed page; every later step syncs by itself. `unverified` compares
+// nothing about the page, so a page that keeps changing does not refuse the script, while a person using the tab still
+// does. The first answer names the tab, and every later step is bound to it: the person can bring another one forward.
 export async function captureScreenshot(session: ToolSession, options: ScreenshotOptions = {}): Promise<Screenshot> {
-  const { tabId, fullPage = false, ref: _ref, scope: _scope, timeoutMs: _timeoutMs, ...shared } = options;
+  const { tabId, fullPage = false, ref: _ref, scope: _scope, timeoutMs, ...shared } = options;
   sharedTab(shared);
-  const run = async (expression: string, metadata: EvaluateOptions) =>
-    pageValue(await session.evaluate(expression, { ...(tabId === undefined ? {} : { tabId }), ...metadata }));
-  const runSynced = (expression: string) =>
-    withContext(session, tabId, ({ context_id: context }) =>
-      run(expression, context === undefined ? {} : { context, unverified: true }),
-    );
+  let tab = tabId;
+  let answeredTab: unknown;
+  const run = async (expression: string, metadata: EvaluateOptions) => {
+    const reply = await session.evaluate(expression, { ...(tab === undefined ? {} : { tabId: tab }), ...metadata });
+    answeredTab = optionalProperty(reply, "tab_id");
+    if (typeof answeredTab === "number") tab ??= answeredTab;
+    return pageValue(reply);
+  };
+  const guarded = fullPage && shared.context !== undefined;
   let first = true;
   let refusedUpFront = false;
-  let removalRefusal: unknown;
   const evaluate: SensitiveBlankEvaluate = async (expression) => {
     // Nothing reached the page, so there is nothing to remove, and a sync now would supersede the caller's next context.
-    if (refusedUpFront) return 0;
+    if (refusedUpFront) return undefined;
     const isFirst = first;
     first = false;
-    removalRefusal = undefined;
     try {
-      return await (isFirst && fullPage && shared.context !== undefined
+      return await (isFirst && guarded
         ? run(expression, shared)
-        : runSynced(expression));
+        : withContext(session, tab, ({ context_id: context }) =>
+            run(expression, context === undefined ? {} : { context, unverified: true }),
+          ));
     } catch (error) {
       if (isFirst) refusedUpFront = sentNothing(error);
-      else if (isRefusedForSync(error)) removalRefusal = error;
       throw error;
     }
   };
-  const shot = await withSensitiveBlanking([{ scope: "page", evaluate }], async () => await capture(session, options), {
-    painted: true,
-  });
-  // The last script was the removal: refused, it leaves a live page blanked, which the caller must know.
-  if (removalRefusal !== undefined) {
-    throw new Error("the screenshot was taken, but the page could not be restored while the tab is in use", {
-      cause: removalRefusal,
-    });
-  }
-  return shot;
+  return await withSensitiveBlanking(
+    async () => [{ key: "page", scope: "page", evaluate }],
+    async () => {
+      const shot = await capture(session, tab === undefined ? options : { ...options, tabId: tab });
+      if (shot.tabId !== answeredTab)
+        throw new Error("no picture: the screenshot shows another tab than the one blanked");
+      return shot;
+    },
+    {
+      painted: true,
+      attempts: guarded ? 1 : 3,
+      leaseMs: LEASE_MS + (fullPage ? (timeoutMs ?? FULL_PAGE_TIMEOUT_MS) : 0),
+    },
+  );
 }
 
 async function capture(

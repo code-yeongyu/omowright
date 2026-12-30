@@ -205,6 +205,7 @@ test("screenshot returns the viewport PNG inline and reassembles full-page captu
   const chunks = [png.subarray(0, 5), png.subarray(5, 9), png.subarray(9)];
   let released: string | null = null;
   const client = stubClient({
+    "tool.evaluate": { ok: true, tab_id: 7, value: { held: false, changed: false, covered: true, document: 1 } },
     "tool.screenshot": {
       capture_id: "cap-1",
       image_base64: png.toString("base64"),
@@ -238,7 +239,11 @@ test("screenshot returns the viewport PNG inline and reassembles full-page captu
   const session = new BskSession(client, { sessionId: "abcd" });
 
   const shot = await session.screenshot({ ref: "e1" });
-  assert.deepEqual(client.calls.find((c) => c.method === "tool.screenshot")?.params, { session_id: "abcd", ref: "e1" });
+  assert.deepEqual(client.calls.find((c) => c.method === "tool.screenshot")?.params, {
+    session_id: "abcd",
+    ref: "e1",
+    tab_id: 7,
+  });
   assert.equal(Buffer.compare(shot.buffer, png), 0);
   assert.deepEqual(
     { width: shot.width, height: shot.height, format: shot.format, captureId: shot.captureId, tabId: shot.tabId },
@@ -247,7 +252,7 @@ test("screenshot returns the viewport PNG inline and reassembles full-page captu
 
   const full = await session.screenshot({ fullPage: true, scope: "current", timeoutMs: 9000 });
   const fullCall = client.calls.find((c) => c.method === "tool.screenshot_full_page");
-  assert.deepEqual(fullCall?.params, { session_id: "abcd", scope: "current", timeout_ms: 9000 });
+  assert.deepEqual(fullCall?.params, { session_id: "abcd", scope: "current", timeout_ms: 9000, tab_id: 7 });
   const reads = client.calls.filter((c) => c.method === "tool.screenshot_read").map((c) => c.params);
   assert.deepEqual(reads, [
     { session_id: "abcd", capture_id: "cap-full", offset: 0 },
