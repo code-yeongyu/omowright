@@ -40,7 +40,7 @@ try {
 }
 ```
 
-A second start of the same name is refused while the first is open. Keep `dir` out of synced folders and out of repositories, because whoever can read it can use its sign-ins.
+A second start of the same name is refused while the first is open.
 
 **Leave each profile as you found it:**
 
