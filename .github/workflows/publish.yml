@@ -12,6 +12,10 @@ on:
         required: true
         type: boolean
         default: true
+      hosted_fallback:
+        description: "Use hosted tests after the InstaBox queue deadline"
+        type: boolean
+        default: false
       expected_sha:
         description: "Full commit SHA the dry run verified. The run fails when the checked-out commit differs; a real publish requires it."
         required: false
@@ -25,29 +29,91 @@ concurrency:
   group: publish
   cancel-in-progress: false
 
+env:
+  VERSION: ${{ inputs.version }}
+  DRY_RUN: ${{ inputs.dry_run }}
+  EXPECTED_SHA: ${{ inputs.expected_sha }}
+
 jobs:
+  # This check runs beside tests. Publish never waits for it. A queued
+  # job has no execution timeout and GitHub can only cancel the whole run.
+  fallback:
+    if: github.repository == 'code-yeongyu/omowright' && !inputs.hosted_fallback && github.run_attempt == 1
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Select the pool from GitHub's test job start time
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with: &queue
+          script: |
+            const actions = github.rest.actions
+            const run = { ...context.repo, run_id: context.runId }
+            const { data } = await actions.listJobsForWorkflowRunAttempt({ ...run, attempt_number: 1 })
+            let job = data.jobs.find(j => j.name === 'test')
+            if (!job) throw Error('Missing test job')
+            const deadline = Date.parse(job.created_at) + 180000
+            if (!Number.isFinite(deadline)) throw Error('Missing queue timestamp')
+            const started = () => ['in_progress', 'completed'].includes(job.status) && job.started_at
+            // Both jobs compare the same server timestamps, even if both start late.
+            if (context.job === 'fallback') {
+              for (const delay of [10000, 20000, 40000, 110000]) {
+                if (started() || Date.now() >= deadline) break
+                await new Promise(resolve => setTimeout(resolve, Math.min(delay, deadline - Date.now())))
+                job = (await actions.getJobForWorkflowRun({ ...context.repo, job_id: job.id })).data
+              }
+            }
+            if (started() && Date.parse(job.started_at) <= deadline) return
+            if (context.job === 'test') throw Error('InstaBox missed the queue deadline')
+            const { version, expected_sha } = context.payload.inputs
+            if ((expected_sha && expected_sha !== context.sha) ||
+                (process.env.DRY_RUN !== 'true' && (!expected_sha || context.ref !== 'refs/heads/main')))
+              throw Error('Invalid release target')
+            await actions.createWorkflowDispatch({
+              ...context.repo, workflow_id: 'publish.yml', ref: process.env.GITHUB_REF_NAME,
+              inputs: { version, expected_sha: context.sha, dry_run: process.env.DRY_RUN, hosted_fallback: 'true' }
+            })
+            await core.summary.addRaw('InstaBox missed the three-minute deadline. Dispatched hosted tests.').write()
+            await actions.cancelWorkflowRun(run)
+
   test:
-    name: test
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'code-yeongyu/omowright'
+    runs-on: ${{ (inputs.hosted_fallback || github.run_attempt > 1) && 'ubuntu-latest' || 'instabox-medium' }}
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@v2
+      - name: Reject a late InstaBox assignment before checkout
+        if: ${{ !inputs.hosted_fallback && github.run_attempt == 1 }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with: *queue
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          no-cache: true
           bun-version: "1.5.0"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
+          package-manager-cache: false
           node-version: "24"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-      - run: bun install --frozen-lockfile
+      - &install
+        run: bun install --frozen-lockfile
 
       # Ubuntu 24.04 runners restrict unprivileged user namespaces via AppArmor,
       # which makes Chromium's sandbox abort (SIGTRAP) at launch.
       - name: Allow unprivileged user namespaces for the Chromium sandbox
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        run: |
+          if [[ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] && [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
 
       - name: Install chrome-headless-shell
         id: browser
@@ -72,46 +138,31 @@ jobs:
         run: |
           count() { grep -E "$2" "$1" 2>/dev/null | tail -n 1 | grep -oE '[0-9]+' | head -n 1; }
           {
-            echo "## Publish test (${{ job.status }})"
+            echo "## Release tests (${{ job.status }})"
             echo
             echo "| Field | Value |"
             echo "| --- | --- |"
             echo "| Status | ${{ job.status }} |"
-            echo "| Runner | ${{ runner.os }} |"
+            echo "| Pool | ${{ runner.environment == 'self-hosted' && 'InstaBox' || 'GitHub hosted' }} |"
             echo "| Browser | ${{ steps.browser.outputs.bin }} |"
             echo "| bun test pass / fail | $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ pass$') / $(count "$RUNNER_TEMP/bun-test.log" '^ *[0-9]+ fail$') |"
-            echo "| Ref | ${{ github.ref_name }} |"
+            echo "| Ref | $GITHUB_REF_NAME |"
             echo "| Commit | ${{ github.sha }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  publish:
-    name: publish
-    needs: test
+  pack:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'code-yeongyu/omowright'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     permissions:
-      id-token: write
-      contents: write
-    env:
-      VERSION: ${{ inputs.version }}
-      DRY_RUN: ${{ inputs.dry_run }}
-      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      contents: read
+    timeout-minutes: 15
+    outputs:
+      manifest: ${{ steps.pack.outputs.manifest }}
+      artifact: ${{ steps.pack.outputs.artifact }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # `prepack` builds dist/ before npm packs the tarball, and that build is bun.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: "1.5.0"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          registry-url: https://registry.npmjs.org
-      - run: bun install --frozen-lockfile
-
-      # Trusted publishing (OIDC) needs npm >= 11.5.1.
-      - name: Update npm
-        run: npm install -g npm@latest
-
+      - *checkout
+      - *bun
+      - *node
       - name: Verify version and target
         shell: bash
         run: |
@@ -133,50 +184,149 @@ jobs:
               echo "::error::a real publish must run from main, not $GITHUB_REF"
               exit 1
             fi
-            if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
-              echo "::error::tag v$VERSION already exists"
-              exit 1
-            fi
-            if npm view "omowright@$VERSION" version 2>/dev/null | grep -q .; then
-              echo "::error::omowright@$VERSION is already on npm"
-              exit 1
-            fi
           fi
+      - *install
 
-      # OIDC only: npm exchanges the GitHub id-token for a short-lived publish token.
-      # The package is locked to trusted publishing; there is no NPM_TOKEN secret.
-      - name: npm publish
+      - name: Build through prepack and checksum the package
+        id: pack
         shell: bash
         run: |
-          args=(publish --provenance --access public)
-          if [ "$DRY_RUN" = "true" ]; then
-            args+=(--dry-run)
-          fi
-          npm "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/npm-publish.log"
+          mkdir package
+          npm pack --pack-destination package
+          cd package
+          sha256sum "omowright-$VERSION.tgz" > SHA256SUMS
+          echo "manifest=$(cat SHA256SUMS)" >> "$GITHUB_OUTPUT"
+          echo "artifact=npm-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-      - name: Tag and release
-        if: ${{ !inputs.dry_run }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: package/
+          if-no-files-found: error
+
+  publish:
+    needs: [test, pack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.pack.outputs.artifact }}
+
+      - name: Verify the exact package before upload
+        shell: bash
+        env:
+          MANIFEST: ${{ needs.pack.outputs.manifest }}
+        run: |
+          file="omowright-$VERSION.tgz"
+          printf '%s\n' "$MANIFEST" | cmp - SHA256SUMS
+          test "$(sha256sum "$file")" = "$MANIFEST"
+          tar -xOf "$file" package/package.json |
+            jq -se --arg v "$VERSION" 'length == 1 and .[0].name == "omowright" and .[0].version == $v'
+          # Use Node 24 and its OIDC-capable npm from the hosted image.
+          node_bin=$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin' -type d | sort -V | tail -1)
+          test -x "$node_bin/npm"
+          echo "$node_bin" >> "$GITHUB_PATH"
+
+      - name: Rehearse upload offline
+        if: inputs.dry_run
+        shell: bash
+        run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+          npm publish "omowright-$VERSION.tgz" --ignore-scripts --provenance --access public \
+            --dry-run --offline --cache="$RUNNER_TEMP/empty-cache"
+
+      # Check once immediately before publishing. A retry of just this job
+      # reuses pack outputs from before the first upload.
+      - name: Publish or resume npm upload
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+        id: upload
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git tag "v$VERSION" "$GITHUB_SHA"
-          git push origin "refs/tags/v$VERSION"
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          file="omowright-$VERSION.tgz"
+          tag=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/v$VERSION")
+          registry="https://registry.npmjs.org/omowright/$VERSION"
+          status=$(curl -sS --max-time 30 -H 'Cache-Control: no-cache' -o registry.json -w '%{http_code}' \
+            "$registry?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-before")
+          case "$status" in
+            404)
+              # A job-only retry can start while the previous upload is still propagating.
+              uploaded=false
+              if (( GITHUB_RUN_ATTEMPT > 1 )); then
+                uploaded=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+                  --jq 'any(.jobs[] | select(.name == "publish") | .steps[]?; .name == "Publish or resume npm upload" and .conclusion == "success")')
+              fi
+              if [[ "$uploaded" == false ]]; then
+                test -z "$tag" || { echo "::error::tag v$VERSION already exists"; exit 1; }
+                npm publish "$file" --ignore-scripts --provenance --access public
+              fi
+              ;;
+            200) echo "Verifying existing npm version" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::npm lookup returned $status"; exit 1 ;;
+          esac
+          if [[ -n "$tag" ]]; then
+            test "${tag%%[[:space:]]*}" = "$GITHUB_SHA" || exit 1
+            echo "TAG_EXISTS=true" >> "$GITHUB_ENV"
+          fi
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Verify npm integrity
+        id: verified
+        if: steps.upload.outputs.status != ''
+        shell: bash
+        env:
+          STATUS: ${{ steps.upload.outputs.status }}
+        run: |
+          file="omowright-$VERSION.tgz"
+          registry="https://registry.npmjs.org/omowright/$VERSION"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+          deadline=$((SECONDS + 900))
+          delay=10
+          while [[ "$STATUS" != 200 ]]; do
+            remaining=$((deadline - SECONDS))
+            if (( remaining <= 0 )); then
+              echo "::error::The package was uploaded but npm did not show it within 15 minutes. Rerun only the publish job to continue safely."
+              exit 1
+            fi
+            limit=$((remaining < 30 ? remaining : 30))
+            STATUS=$(curl -sS --max-time "$limit" -H 'Cache-Control: no-cache' -o registry.json -w '%{http_code}' \
+              "$registry?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$SECONDS") || STATUS=000
+            case "$STATUS" in
+              200) break ;;
+              404|5??|000) ;;
+              *) echo "::error::npm lookup returned $STATUS"; exit 1 ;;
+            esac
+            remaining=$((deadline - SECONDS))
+            if (( remaining > 0 )); then
+              sleep "$((delay < remaining ? delay : remaining))"
+            fi
+            if (( delay < 30 )); then delay=$((delay + 10)); fi
+          done
+          test "$(jq -er .dist.integrity registry.json)" = "$integrity" ||
+            { echo "::error::Registry integrity differs from the packed package"; exit 1; }
+          echo "Verified npm integrity for $VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Tag and release
+        if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' && steps.verified.outcome == 'success' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "${TAG_EXISTS:-}" != true ]]; then
+            gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA"
+          elif gh release view "v$VERSION" >/dev/null; then
+            exit 0
+          fi
           gh release create "v$VERSION" --verify-tag --title "v$VERSION" --generate-notes
 
       - name: Workflow summary
         if: always()
-        shell: bash
-        run: |
-          {
-            echo "## Publish (${{ job.status }})"
-            echo
-            echo "| Field | Value |"
-            echo "| --- | --- |"
-            echo "| Status | ${{ job.status }} |"
-            echo "| Version | $VERSION |"
-            echo "| Dry run | $DRY_RUN |"
-            echo "| Tarball | $(grep -oE 'omowright-[0-9][^ ]*\.tgz' "$RUNNER_TEMP/npm-publish.log" 2>/dev/null | tail -n 1) |"
-            echo "| Ref | ${{ github.ref_name }} |"
-            echo "| Commit | ${{ github.sha }} |"
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: echo "## Publish omowright@$VERSION (${{ job.status }}, dry run $DRY_RUN)" >> "$GITHUB_STEP_SUMMARY"
