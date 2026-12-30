@@ -55,6 +55,8 @@ export interface AsideSessionOptions {
   callTimeoutMs?: number;
   protocol?: AsideReplProtocol;
   account?: string | null;
+  profile?: string | null;
+  incognito?: boolean;
   /** Starts a fresh CLI child after the current one died; without it a dead session stays closed. */
   respawn?: () => Promise<AsideChildProcess>;
   startTimeoutMs?: number;
@@ -78,6 +80,10 @@ export interface AsideSnapshotOptions {
 
 export interface ConnectAsideOptions {
   account?: string;
+  /** Browser profile id on the selected host (`--profile`). */
+  profile?: string;
+  /** Use an incognito browser window (`--incognito`). */
+  incognito?: boolean;
   host?: string;
   asideCommand?: AsideCommand;
   autoSetup?: boolean;
