@@ -5,7 +5,7 @@
 // one stdin line per call (line-transport.ts), or `aside mcp`'s `repl` tool where a piped
 // `aside repl` runs stdin as one script at EOF (mcp-transport.ts, #255).
 // Only `aside repl` and `aside mcp`'s `repl` tool run code: `aside exec` hands the task to Aside's own model.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { findSnapshotLines, validateSnapshotOptions } from "../snapshot-diff.ts";
 import { uncheckedCliUpdate } from "./cli-update.ts";
 import type { AsideCliUpdate } from "./cli-update.ts";
@@ -49,7 +49,10 @@ export class AsideSession {
   #hasState = false;
   #closed = false;
   declare engine: "aside";
+  declare connectionId: string;
   declare account: string | null;
+  declare profile: string | null;
+  declare incognito: boolean;
   declare sessionDir: string | null;
   /** What connectAside() did to keep the Aside CLI on its newest release before this session. */
   cliUpdate: AsideCliUpdate = uncheckedCliUpdate(null, "the session was not started by connectAside()");
@@ -61,6 +64,8 @@ export class AsideSession {
       callTimeoutMs = DEFAULT_CALL_TIMEOUT_MS,
       protocol = "line",
       account = null,
+      profile = null,
+      incognito = false,
       respawn,
       startTimeoutMs = DEFAULT_START_TIMEOUT_MS,
     }: AsideSessionOptions = {},
@@ -71,7 +76,10 @@ export class AsideSession {
     this.#respawn = respawn ?? null;
     this.#startTimeoutMs = startTimeoutMs;
     this.engine = "aside";
+    this.connectionId = randomUUID();
     this.account = account;
+    this.profile = profile;
+    this.incognito = incognito;
     this.sessionDir = null;
   }
 
@@ -239,7 +247,10 @@ export class AsideSession {
     await this.#transport.close();
     if (this.#closed) return this.#closedDuring(what, output);
     try {
-      this.#transport = this.#transportFor(await this.#respawn());
+      const child = await this.#respawn();
+      // Sub-profiles belong to one CLI process, so each spawned process is a new connection identity.
+      this.connectionId = randomUUID();
+      this.#transport = this.#transportFor(child);
       // close() ran while the child started: close() may have reached only the old transport.
       if (this.#closed) {
         await this.#transport.close();
