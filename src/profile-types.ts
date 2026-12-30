@@ -60,7 +60,9 @@ export interface AsideSubProfileSession extends SessionBase {
   readonly engine: "aside";
   readonly status: string;
   readonly tabs: number;
-  readonly notes: readonly string[];
+  readonly noteCount: number;
+  /** The notes themselves, only with `includeNotes: true`. */
+  readonly notes?: readonly string[];
   readonly createdAt?: string;
   readonly lastUsedAt?: string;
 }
@@ -114,6 +116,8 @@ export interface AsideListOptions {
 }
 
 export interface AsideSessionListOptions extends AsideListOptions {
+  /** Also return the text of each sub-profile's notes. */
+  readonly includeNotes?: boolean | undefined;
   readonly session?: AsideSessionLike | undefined;
 }
 

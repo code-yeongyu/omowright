@@ -223,3 +223,23 @@ test(
     }
   },
 );
+
+test("an Aside profile is listed with its known fields only", async () => {
+  const home = tempDir("omow-profile-fields-");
+  try {
+    const cli = path.join(home, "aside.mjs");
+    const extra = { email: "person@example.com", path: "/private/profile", cookies: 3 };
+    const answer = {
+      host: "this-mac",
+      profiles: [{ profileId: "p1", label: "Work", connected: true, ...extra }],
+      ...extra,
+    };
+    writeFileSync(cli, `console.log(${JSON.stringify(JSON.stringify(answer))})`);
+    const { profiles } = await listProfiles({ engines: ["aside"], aside: { asideCommand: [process.execPath, cli] } });
+    assert.deepEqual(profiles, [
+      { kind: "permanent", engine: "aside", id: "p1", label: "Work", connected: true, host: "this-mac" },
+    ]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

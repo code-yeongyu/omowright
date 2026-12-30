@@ -35,7 +35,8 @@ test("listSessions shows Aside sub-profiles as temporary and listProfiles omits 
     if (session.kind !== "subProfile") throw new TypeError("expected an Aside sub-profile");
     assert.equal(session.status, "active");
     assert.equal(session.tabs, 0);
-    assert.deepEqual(session.notes, []);
+    assert.equal(session.noteCount, 0);
+    assert.equal("notes" in session, false);
     assert.ok(typeof aside.connectionId === "string" && aside.connectionId.length > 0);
     assert.equal(session.ownerConnection, `aside:${aside.connectionId}`);
     assert.equal(session.asideAccount, aside.account);
@@ -200,4 +201,23 @@ test("listSessions lists Cloak named instances with liveness state", async () =>
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("the notes of an Aside sub-profile are counted, and returned only on request", async () => {
+  const session = {
+    account: null,
+    sessionDir: null,
+    run: async () => [{ name: "research", status: "active", tabs: 1, notes: ["first note", "second note"] }],
+  };
+  const counted = await listSessions({ engines: ["aside"], aside: { session } });
+  assert.deepEqual(
+    counted.sessions.map((entry) => ("noteCount" in entry ? [entry.noteCount, "notes" in entry] : null)),
+    [[2, false]],
+  );
+  assert.equal(JSON.stringify(counted).includes("first note"), false);
+  const full = await listSessions({ engines: ["aside"], aside: { session, includeNotes: true } });
+  assert.deepEqual(
+    full.sessions.map((entry) => ("notes" in entry ? entry.notes : null)),
+    [["first note", "second note"]],
+  );
 });
