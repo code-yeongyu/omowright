@@ -52,7 +52,7 @@ export interface SessionBase {
   readonly temporary: true;
   readonly ownerConnection?: string;
   readonly expiresAt?: string;
-  readonly loginAccount?: string;
+  readonly asideAccount?: string;
 }
 
 export interface AsideSubProfileSession extends SessionBase {
@@ -98,6 +98,7 @@ export interface SessionListResult {
 }
 
 export interface AsideSessionLike {
+  readonly connectionId?: string | undefined;
   readonly account: string | null;
   readonly sessionDir: string | null;
   run(code: string): Promise<unknown>;

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { connectAside, listProfiles, listSessions } from "../src/index.ts";
+import { AsideReplError, connectAside, listProfiles, listSessions } from "../src/index.ts";
 import { stubClient } from "./fixtures/bsk-stub-client.ts";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-aside-repl.ts");
@@ -12,7 +12,7 @@ const asideCommand = [process.execPath, FAKE];
 const tempDir = (prefix: string) => mkdtempSync(path.join(tmpdir(), prefix));
 
 // Contract: Aside sub-profiles are connection-scoped sessions, listed only through their live
-// session, carrying owner/expiry/login account where available, and never reported as permanent
+// session, carrying owner/expiry/Aside account where available, and never reported as permanent
 // profiles by listProfiles().
 test("listSessions shows Aside sub-profiles as temporary and listProfiles omits them", async () => {
   const aside = await connectAside({
@@ -36,8 +36,9 @@ test("listSessions shows Aside sub-profiles as temporary and listProfiles omits 
     assert.equal(session.status, "active");
     assert.equal(session.tabs, 0);
     assert.deepEqual(session.notes, []);
-    assert.equal(session.ownerConnection, aside.sessionDir);
-    assert.equal(session.loginAccount, aside.account);
+    assert.ok(typeof aside.connectionId === "string" && aside.connectionId.length > 0);
+    assert.equal(session.ownerConnection, `aside:${aside.connectionId}`);
+    assert.equal(session.asideAccount, aside.account);
     assert.ok(typeof session.createdAt === "string" && !Number.isNaN(Date.parse(session.createdAt)));
     assert.ok(typeof session.lastUsedAt === "string" && !Number.isNaN(Date.parse(session.lastUsedAt)));
     assert.equal(session.expiresAt, new Date(Date.parse(session.lastUsedAt) + 60 * 60 * 1000).toISOString());
@@ -47,6 +48,60 @@ test("listSessions shows Aside sub-profiles as temporary and listProfiles omits 
       aside: { asideCommand, env: { ...process.env, FAKE_ASIDE_PROFILES_JSON: "[]" } },
     });
     assert.deepEqual(profiles.profiles, []);
+  } finally {
+    await aside.close();
+  }
+});
+
+// Contract: two live Aside MCP connections on the same account have distinct ownerConnection
+// identities even when sessionDir is null, so cleanup ownership can never be confused.
+test("listSessions gives two MCP connections on the same account distinct owner connections", async () => {
+  const env = { ...process.env, FAKE_ASIDE_CLI: "1.26.1107.24" };
+  const first = await connectAside({ asideCommand, env, account: "u0" });
+  const second = await connectAside({ asideCommand, env, account: "u0" });
+  try {
+    assert.equal(first.sessionDir, null);
+    assert.equal(second.sessionDir, null);
+    assert.equal(first.account, "u0");
+    assert.equal(second.account, "u0");
+    await first.run('await subProfiles.create("first-a");\nreturn null;');
+    await second.run('await subProfiles.create("second-a");\nreturn null;');
+    const firstSessions = await listSessions({ engines: ["aside"], aside: { session: first } });
+    const secondSessions = await listSessions({ engines: ["aside"], aside: { session: second } });
+    const firstOwner = firstSessions.sessions[0]?.ownerConnection;
+    const secondOwner = secondSessions.sessions[0]?.ownerConnection;
+    assert.ok(typeof firstOwner === "string" && firstOwner.length > 0, "first ownerConnection is non-empty");
+    assert.ok(typeof secondOwner === "string" && secondOwner.length > 0, "second ownerConnection is non-empty");
+    assert.equal(firstOwner, `aside:${first.connectionId}`);
+    assert.equal(secondOwner, `aside:${second.connectionId}`);
+    assert.notEqual(firstOwner, secondOwner);
+  } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+// Contract: a respawned Aside CLI is a new connection: connectionId and ownerConnection change,
+// and sub-profiles from the dead CLI are not listed on the new connection.
+test("respawn gives Aside a new connection identity and drops old sub-profiles", async () => {
+  const env = { ...process.env, FAKE_ASIDE_CLI: "1.26.1107.24" };
+  const aside = await connectAside({ asideCommand, env, account: "u0" });
+  try {
+    const initialId = aside.connectionId;
+    await aside.run('await subProfiles.create("old-a");\nreturn null;');
+    await assert.rejects(
+      aside.run("exitCli(3);\nreturn 1;"),
+      (error) => error instanceof AsideReplError && error.code === "repl_reset",
+    );
+    assert.equal(await aside.run("return 7"), 7);
+    assert.notEqual(aside.connectionId, initialId);
+    await aside.run('await subProfiles.create("new-a");\nreturn null;');
+    const result = await listSessions({ engines: ["aside"], aside: { session: aside } });
+    assert.deepEqual(
+      result.sessions.map((session) => session.id),
+      ["new-a"],
+    );
+    assert.equal(result.sessions[0]?.ownerConnection, `aside:${aside.connectionId}`);
   } finally {
     await aside.close();
   }

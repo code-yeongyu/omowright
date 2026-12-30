@@ -112,8 +112,11 @@ export async function listAsideSubProfiles(session: AsideSessionLike): Promise<A
   if (entries === undefined) {
     throw new ProfileListingError("aside_subprofiles_invalid", "Aside subProfiles.list() did not return a list");
   }
-  const ownerConnection = session.sessionDir ?? (session.account === null ? undefined : `aside:${session.account}`);
-  const loginAccount = session.account ?? undefined;
+  const ownerConnection =
+    session.connectionId !== undefined
+      ? `aside:${session.connectionId}`
+      : (session.sessionDir ?? (session.account === null ? undefined : `aside:${session.account}`));
+  const asideAccount = session.account ?? undefined;
   const sessions: AsideSubProfileSession[] = [];
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
@@ -139,7 +142,7 @@ export async function listAsideSubProfiles(session: AsideSessionLike): Promise<A
       ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
       ...(expiresAt === undefined ? {} : { expiresAt }),
       ...(ownerConnection === undefined ? {} : { ownerConnection }),
-      ...(loginAccount === undefined ? {} : { loginAccount }),
+      ...(asideAccount === undefined ? {} : { asideAccount }),
     });
   }
   return sessions;
