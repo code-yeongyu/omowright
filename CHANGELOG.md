@@ -8,6 +8,7 @@
 
 ### Changed
 
+- The README and the agent skill say when to use the user's own profile, your own kept one or a throwaway one, and how to leave each of them afterwards.
 - An application profile folder that already exists must be a real folder of the same user with mode `0700`; otherwise `launchAppBrowser()` and `hostAppBrowser()` fail and say what to change.
 - On macOS, cookies in an application profile are encrypted with a fixed key: the folder's permissions and its exclusion from backups protect them.
 - On macOS, the profile and the `crashpad` folder beside it are excluded from backups at every start. If that fails, the browser still starts and one warning says they may be included in backups.

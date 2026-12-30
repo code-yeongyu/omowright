@@ -13,6 +13,43 @@ globalThis.omw ??= await import(`${process.env.HOME}/.bun/install/global/node_mo
 
 A project that depends on omowright can use `await import("omowright")` instead.
 
+## Choose whose profile to use
+
+Decide this before the engine: the profile decides who you are on every site.
+
+|Profile|Use it when|Call|
+|---|---|---|
+|The user's own|The task needs their accounts, their open tabs, or acts in their name|`connectBrowser({ allow: ["aside", "ego", "bsk"] })`|
+|Your own, kept|You have an account of your own, the work repeats or runs unattended, or it must not disturb the user's windows|`launchAppBrowser({ dir, profileName })`|
+|A throwaway one|Public pages, tests, anything that needs no sign-in|`connectPipe` with a temp profile ("Owned browser" below)|
+
+If the user names a profile, use that one. If they don't, take the first row that fits and say in your report which one you used. When the user's browser doesn't connect, your own profile can't stand in for it: it isn't signed in as them.
+
+Your own profile keeps its sign-ins until you delete it, so sign in once and reuse it:
+
+```js
+const app = await omw.launchAppBrowser({
+  dir: `${process.env.HOME}/.local/share/my-agent-browser`, // yours alone, the same on every run
+  profileName: "work", // one name per account
+});
+try {
+  await app.page.goto("https://example.com/inbox");
+  print(omw.compactSnapshot(await app.page.snapshot()));
+} finally {
+  await app.close(); // the profile stays
+}
+```
+
+A second start of the same name is refused while the first is open. Keep `dir` out of synced folders and out of repositories, because whoever can read it can use its sign-ins.
+
+**Leave each profile as you found it:**
+
+- **The user's:** close only the tabs you opened (Aside: `closeTab(page)`), then end your session; `session.stop()` returns borrowed tabs. Don't sign out, clear cookies, change settings or close the browser.
+- **Your own:** close the browser and keep the folder. Delete it only when its account is no longer needed or the user asks.
+- **A throwaway one:** close the browser, then delete its folder.
+
+Don't copy sign-ins from one profile to another.
+
 ## Pick the engine
 
 Start every browser task with `connectBrowser()`. It tries the engines in this order and returns the first that connects:
@@ -139,7 +176,7 @@ Preset and `TOOLS.md` examples import `"omowright"` by name; in a cell, read tho
 - Refs stay page-level. A child-frame ref looks like `f1e3` and still goes to `page.locator("f1e3")`; never fetch a frame handle to click inside an iframe.
 - Dialogs never block: `alert`, `confirm`, `prompt` and `beforeunload` are accepted by default (`confirm() -> true`, `prompt() -> ""`). Change that with `dialogPolicy` on `connectPipe` or `connect`, or with `browser.setDialogPolicy()`; a `page.on("dialog", (d) => d.accept(text))` listener answers in place of the policy. Details in `TOOLS.md`.
 - `goto` waits for meaningful content, not `readyState`: a body plus interactive elements, landmarks or 20 characters of text. A near-empty page times out after 30 s, so use `page.goto(url, { waitUntil: "commit" })` there.
-- Clean up in the same `finally`: close what you opened (`closeAll()`, `browser.close()`, `session.stop()`), then delete a temp profile dir.
+- Clean up in the same `finally`: close what you opened (`closeAll()`, `browser.close()`, `session.stop()`), then delete a temp profile dir. Your own kept profile stays.
 
 ## Delegating the pixel loop
 
