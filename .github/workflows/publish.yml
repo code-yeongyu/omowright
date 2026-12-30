@@ -225,7 +225,7 @@ jobs:
           printf '%s\n' "$MANIFEST" | cmp - SHA256SUMS
           test "$(sha256sum "$file")" = "$MANIFEST"
           tar -xOf "$file" package/package.json |
-            jq -e --arg v "$VERSION" '.name == "omowright" and .version == $v'
+            jq -se --arg v "$VERSION" 'length == 1 and .[0].name == "omowright" and .[0].version == $v'
           # Use Node 24 and its OIDC-capable npm from the hosted image.
           node_bin=$(find "$RUNNER_TOOL_CACHE/node" -path '*/24.*/x64/bin' -type d | sort -V | tail -1)
           test -x "$node_bin/npm"
@@ -248,20 +248,21 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
           file="omowright-$VERSION.tgz"
           tag=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/v$VERSION")
-          status=$(curl -sS -o metadata.json -w '%{http_code}' "https://registry.npmjs.org/omowright/$VERSION")
+          registry="https://registry.npmjs.org/omowright/$VERSION"
+          integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
+          status=$(curl -sS -o registry.json -w '%{http_code}' "$registry")
           case "$status" in
             404)
               test -z "$tag" || { echo "::error::tag v$VERSION already exists"; exit 1; }
               npm publish "$file" --ignore-scripts --provenance --access public
+              curl -fsS -o registry.json "$registry"
               ;;
-            200)
-              integrity="sha512-$(openssl dgst -sha512 -binary "$file" | openssl base64 -A)"
-              test "$(jq -er .dist.integrity metadata.json)" = "$integrity" ||
-                { echo "::error::Existing version has different contents"; exit 1; }
-              echo "Already published identical package" >> "$GITHUB_STEP_SUMMARY"
-              ;;
+            200) echo "Verifying existing npm version" >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::npm lookup returned $status"; exit 1 ;;
           esac
+          test "$(jq -er .dist.integrity registry.json)" = "$integrity" ||
+            { echo "::error::Registry integrity differs from the packed package"; exit 1; }
+          echo "Verified npm integrity for $VERSION" >> "$GITHUB_STEP_SUMMARY"
           if [[ -n "$tag" ]]; then
             test "${tag%%[[:space:]]*}" = "$GITHUB_SHA" || exit 1
             echo "TAG_EXISTS=true" >> "$GITHUB_ENV"
