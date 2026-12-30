@@ -20,6 +20,8 @@ const DEFAULT_UPDATE_TIMEOUT_MS = 120_000;
 
 export async function connectAside({
   account,
+  profile,
+  incognito = false,
   host,
   asideCommand,
   autoSetup = true,
@@ -63,7 +65,9 @@ export async function connectAside({
   const subcommand = protocol === "mcp" ? "mcp" : "repl";
   const args = [...lead, subcommand];
   if (account) args.push("--account", account);
+  if (profile) args.push("--profile", profile);
   if (host) args.push("--host", host);
+  if (incognito) args.push("--incognito");
   // `aside mcp` releases its REPL session after 30 idle minutes by default, which would drop `page`
   // and every global; a piped `aside repl` kept its session for the life of the process.
   const childEnv =
@@ -88,6 +92,8 @@ export async function connectAside({
     callTimeoutMs,
     protocol,
     account: account ?? null,
+    profile: profile ?? null,
+    incognito,
     respawn: startChild,
     startTimeoutMs,
   });
