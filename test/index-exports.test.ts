@@ -18,6 +18,8 @@ const FUNCTION_EXPORTS = [
   "emulate",
   "createRoutes",
   "connectBrowserSkill",
+  "listProfiles",
+  "listSessions",
   "listBrowsers",
   "bskSnapshot",
   "buildSnapshotExpression",

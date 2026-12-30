@@ -297,14 +297,19 @@ later runs reuse it and reject a conflicting seed. Never copy Google or
 
 ## Whose profile: the user's, your own, or a throwaway one
 
-| Profile          | Use it for                                                               | Call                                                                 |
-| ---------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| The user's own   | Their accounts and open tabs, or acting in their name                    | `connectBrowser()`, `connectAside()`, `connectBrowserSkill()`        |
-| Your own, kept   | An account of your own, or work that repeats, unattended, out of the way | `launchAppBrowser({ dir, profileName })` (next section)              |
-| A throwaway one  | Public pages and tests                                                   | `connectPipe()` with a temporary `--user-data-dir`                   |
+| Profile         | Use it for                                                               | Call                                                          |
+| --------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| The user's own  | Their accounts and open tabs, or acting in their name                    | `connectBrowser()`, `connectAside()`, `connectBrowserSkill()` |
+| Your own, kept  | An account of your own, or work that repeats, unattended, out of the way | `launchAppBrowser({ dir, profileName })` (next section)       |
+| A throwaway one | Public pages and tests                                                   | `connectPipe()` with a temporary `--user-data-dir`            |
 
 `connectBrowser({ allow })` limits which engines may run. Leave `"cloak"` out when
 the user's sessions are needed: a CloakBrowser profile is not signed in as them.
+
+When Aside has several profiles, `connectAside({ profile })` picks one by its id.
+`listProfiles()` lists the profiles of Aside, BrowserSkill and CloakBrowser, and
+`listSessions()` their open sessions. Both only read, and a browser that doesn't
+answer is reported instead of failing the call.
 
 Afterwards, in the user's browser, close only the tabs you opened and end the
 session; it stays signed in and open. Close your own browser and keep its folder.
@@ -352,7 +357,6 @@ await app.close();
   payload or a list, and `null` to clear. A missing path, a directory or a
   target with no file input rejects with `FileInputError` (`code`:
   `missing_file`, `not_a_file`, `not_file_input`).
-
 
 ### Hosting the app browser's pipe
 
