@@ -140,6 +140,7 @@ Preset and `TOOLS.md` examples import `"omowright"` by name; in a cell, read tho
 - Dialogs never block: `alert`, `confirm`, `prompt` and `beforeunload` are accepted by default (`confirm() -> true`, `prompt() -> ""`). Change that with `dialogPolicy` on `connectPipe` or `connect`, or with `browser.setDialogPolicy()`; a `page.on("dialog", (d) => d.accept(text))` listener answers in place of the policy. Details in `TOOLS.md`.
 - `goto` waits for meaningful content, not `readyState`: a body plus interactive elements, landmarks or 20 characters of text. A near-empty page times out after 30 s, so use `page.goto(url, { waitUntil: "commit" })` there.
 - Clean up in the same `finally`: close what you opened (`closeAll()`, `browser.close()`, `session.stop()`), then delete a temp profile dir.
+- `connectAside({ profile, incognito })` selects an Aside browser profile or incognito window. `listProfiles()` lists permanent profiles (Aside ids, BrowserSkill labels, Cloak stored dirs) and `listSessions()` lists connection-scoped sessions (Aside sub-profiles via `{ aside: { session } }`, BrowserSkill sessions, Cloak named instances); each reports per-engine status and never throws for an unavailable backend.
 
 ## Delegating the pixel loop
 

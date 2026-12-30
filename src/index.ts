@@ -131,3 +131,27 @@ export { installBskCli } from "./bsk/install-cli.ts";
 export { bskDoctor, bskOnboard } from "./bsk/onboard.ts";
 export { ENGINE_ORDER, NoBrowserEngineError, connectBrowser } from "./engines.ts";
 export type { RemoteAsideHandle, RemoteEngine } from "./remote-engines.ts";
+export { listProfiles, listSessions } from "./profiles.ts";
+export { PROFILE_ENGINES } from "./profile-types.ts";
+export type {
+  AsideListOptions,
+  AsidePermanentProfile,
+  AsideSessionLike,
+  AsideSessionListOptions,
+  AsideSubProfileSession,
+  BrowserProfile,
+  BrowserSession,
+  BskClientLike,
+  BskListOptions,
+  BskLiveSession,
+  BskPermanentProfile,
+  CloakInstanceSession,
+  CloakListOptions,
+  CloakStoredProfile,
+  EngineListStatus,
+  ListProfilesOptions,
+  ListSessionsOptions,
+  ProfileEngine,
+  ProfileListResult,
+  SessionListResult,
+} from "./profile-types.ts";
