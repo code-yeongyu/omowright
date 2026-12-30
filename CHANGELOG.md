@@ -12,6 +12,10 @@
 - An application profile folder that already exists must be a real folder of the same user with mode `0700`; otherwise `launchAppBrowser()` and `hostAppBrowser()` fail and say what to change.
 - On macOS, cookies in an application profile are encrypted with a fixed key: the folder's permissions and its exclusion from backups protect them.
 - On macOS, the profile and the `crashpad` folder beside it are excluded from backups at every start. If that fails, the browser still starts and one warning says they may be included in backups.
+- `page.screenshot()`, `locator.screenshot()`, `session.screenshot()`, `page.pdf()` and `page.video()` render `data-sensitive` elements, password fields, and fields whose `autocomplete` names a password, a one-time code or a card as a black box. On a session, mark a cross-origin iframe itself.
+- These calls reject when they cannot show that these elements were blank. A recording replaces such a frame with a checked screenshot.
+- The frames below an out-of-process iframe, and an iframe that moved between processes, stay reachable.
+- `session.screenshot()` syncs by itself, so call `cooperate("sync")` again before the next action. It rejects while a person is using the tab.
 
 ### Fixed
 

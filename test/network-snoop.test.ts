@@ -18,6 +18,7 @@ const fakeFrameManager = (overrides: Partial<PageFrameManager> = {}): PageFrameM
   frames: new Map(),
   hasSession: () => true,
   collectDescendantFrames: () => [],
+  framesKnown: async () => {},
   ensureInjected: async () => null,
   invalidateContext: () => {},
   resolveFrameIdForSnapshotPrefix: () => null,
