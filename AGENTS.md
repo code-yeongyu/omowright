@@ -10,6 +10,8 @@
 
 ## Build and publish
 
+- Keep CI, pull requests, forks and issue events on free GitHub-hosted runners. Only manual release preparation in this repository may use InstaBox, with read access. After three minutes in queue the fallback dispatches the same commit on hosted runners. Keep OIDC and tag writes in the hosted upload job. Publish only the verified tarball, without checkout or build.
+
 - `bun run build` writes `dist/` and swaps it in only when every step passed: the bundle plus its lazy chunks, `page-bundle.js` (read at runtime beside the module), `bin/omowright-cloak.js` and the declarations. `package.json` `exports` and `bin` point at `dist/`, and `prepack` runs the build, so a tarball packed without it ships nothing importable.
 - Never import a `bun:*` module statically: a single-file bundle hoists it to the entry and Node cannot resolve it, and consumers (oh-my-openagent's browser skill) build exactly that bundle. The Windows lock backend imports `bun:ffi` on its first lock attempt and opens ntdll once; `test/bundle-runtime-imports.test.ts` counts static `bun:` imports on a built single-file bundle. The published bundle is still split so the Windows backend stays in a lazy chunk.
 - Declarations come from `typescript-5` (`node_modules/typescript-5/lib/tsc.js`) via `tsconfig.build.json`. `bun check` (`bun run typecheck`) and the current TypeScript compiler (`bun run typecheck:ts`) both check without emitting; TypeScript 7 could not emit them either (TS4094 on the anonymous class `createOmOPageClass` returns).
