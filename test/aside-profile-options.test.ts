@@ -69,3 +69,18 @@ for (const transport of TRANSPORTS) {
     }
   });
 }
+
+test("connectAside says in one line which profile it connected to", async (t) => {
+  const lines: unknown[] = [];
+  t.mock.method(console, "warn", (line: unknown) => lines.push(line));
+  for (const options of [{ profile: "profile-1", incognito: true }, { profile: "profile-1" }, {}])
+    await (await connectAside({ asideCommand, ...options })).close();
+  assert.deepEqual(
+    lines.filter((line) => String(line).startsWith("[aside] connected")),
+    [
+      '[aside] connected to profile "profile-1", incognito window',
+      '[aside] connected to profile "profile-1"',
+      "[aside] connected to Aside's default profile",
+    ],
+  );
+});

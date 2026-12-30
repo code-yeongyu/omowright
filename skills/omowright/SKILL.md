@@ -25,18 +25,6 @@ Decide this before the engine: the profile decides who you are on every site.
 
 If the user names a profile, use that one. If they don't, take the first row that fits and say in your report which one you used. When the user's browser doesn't connect, your own profile can't stand in for it: it isn't signed in as them.
 
-When the user's Aside has several profiles, list them and connect to the one they mean; ask when the names don't tell:
-
-```js
-// given: omw (the module SKILL.md loads)
-const { profiles, engines } = await omw.listProfiles(); // reads only; engines says which browsers answered
-const work = profiles.find((p) => p.engine === "aside" && p.label === "Work");
-if (!work) throw new Error("no such Aside profile: ask the user"); // without an id you would get the default profile
-const aside = await omw.connectAside({ profile: work.id });
-```
-
-`listSessions()` lists what is open for a limited time: BrowserSkill sessions, named CloakBrowser instances and, with `{ aside: { session } }`, Aside sub-profiles.
-
 Your own profile keeps its sign-ins until you delete it, so sign in once and reuse it:
 
 ```js

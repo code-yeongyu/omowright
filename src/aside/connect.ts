@@ -99,7 +99,10 @@ export async function connectAside({
   });
   session.cliUpdate = cliUpdate;
   try {
-    return await session.ready(startTimeoutMs);
+    await session.ready(startTimeoutMs);
+    const which = profile ? `profile ${JSON.stringify(profile)}` : "Aside's default profile";
+    console.warn(`[aside] connected to ${which}${incognito ? ", incognito window" : ""}`);
+    return session;
   } catch (error) {
     await session.close();
     if (!(error instanceof AsideReplError) || error.code !== "repl_start_timeout") throw error;
